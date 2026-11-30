@@ -42,7 +42,7 @@ It also checks provenance: a dirty source checkout fails, a HEAD that differs fr
 
 ## Budget
 
-The platform cuts the loaded text at 32 KiB. `scripts/check` enforces tighter limits: `AGENTS.md` at most 8192 bytes, the parsed descriptions of listed skills at most 20480, and their sum at most 28672. At the recorded derivation the checker reports `AGENTS.md` 8144 bytes, listed descriptions 6069 bytes, and 14213 bytes total.
+The platform cuts the loaded text at 32 KiB. `scripts/check` enforces tighter limits: `AGENTS.md` at most 8192 bytes, the parsed descriptions of listed skills at most 20480, and their sum at most 28672. The checker currently reports `AGENTS.md` 8032 bytes, listed descriptions 6069 bytes, and 14101 bytes total.
 
 ## Classification
 
@@ -146,7 +146,7 @@ The source has 22 standards: this repository ships 11 and drops 11. `kept` means
 
 Two `usr` CLIs ship: `scripts/standards` and `scripts/mdtool`. Both read the repository they run in, so a sibling checkout uses `../jstack/scripts/<name>`. `mdtool` is read-only, uses only the standard library and read-only git, and carries 86 embedded tests (`scripts/mdtool selftest`).
 
-The rule for a new CLI: it must be read-only or write only its own record, use the standard library, serve every target repository, and not contradict that repository's own instructions. Add it to `scripts/clis.list` with its `usr` source; `scripts/check` fails on an executable in `scripts/` that the list omits. Adding `todo` is a hard failure, not just a missing entry.
+The rule for a new CLI: it must be read-only or write only its own record, use the standard library, serve every target repository, and not contradict that repository's own instructions. Add it to `scripts/clis.list` with its `usr` source, or `-` for a local CLI; `scripts/check` fails on an executable in `scripts/` that the list omits. Adding `todo` is a hard failure, not just a missing entry.
 
 | CLI | Reason not shipped |
 | --- | --- |
