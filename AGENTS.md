@@ -85,6 +85,7 @@ For Markdown, MDX, or RST changes, run `scripts/mdtool check --since BASE` (from
 ## Environment
 
 - Junior runs an ephemeral Linux sandbox with `git`, `gh`, `bash`, `node`/`pnpm`, `python3`, and `rg`. It has no home-directory sync, no macOS, no local services, and no path outside the checkout it was given.
+- Shipped CLIs are listed in `scripts/clis.list`, and `scripts/check` fails on an unlisted executable. `todo` stays out because the target repositories use GitHub issues.
 - Write POSIX `sh`, not zsh or bash extensions. Prefer Python when a command needs conditionals, loops, or parsing.
 - Use `rg` for search. Use `python3` and its standard library for JSON, CSV, TOML, and XML, and an existing project parser for YAML, instead of adding a parser or a tool. Use `gh` for GitHub.
 - Shell state does not persist between calls. Pass values in each command or write them under `.work/tmp`.

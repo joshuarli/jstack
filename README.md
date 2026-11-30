@@ -15,6 +15,7 @@ It is a personal configuration, not a distributable library. There is no license
 - `scripts/check` — the contract checker.
 - `scripts/standards` — selects standards for a diff, tree, or file list; also validates them.
 - `scripts/mdtool` — read-only audit of Markdown, MDX, reStructuredText, and the code that points at those docs.
+- `scripts/clis.list` — the shipped-CLI allowlist; `scripts/check` fails on an unlisted executable.
 - `scripts/sync-from-usr` — the one-way re-derivation script; `scripts/sync.list` and `scripts/standards.list` are its allowlists; `scripts/normalize_skill.py` normalizes copied frontmatter and agent markers.
 - `scripts/test_standards.py` — the standards-selection tests.
 - `UPSTREAM` — the source URL and SHA.
@@ -144,6 +145,8 @@ The source has 22 standards: this repository ships 11 and drops 11. `kept` means
 
 Two `usr` CLIs ship: `scripts/standards` and `scripts/mdtool`. Both read the repository they run in, so a sibling checkout uses `../jstack/scripts/<name>`. `mdtool` is read-only, uses only the standard library and read-only git, and carries 86 embedded tests (`scripts/mdtool selftest`).
 
+The rule for a new CLI: it must be read-only or write only its own record, use the standard library, serve every target repository, and not contradict that repository's own instructions. Add it to `scripts/clis.list` with its `usr` source; `scripts/check` fails on an executable in `scripts/` that the list omits. Adding `todo` is a hard failure, not just a missing entry.
+
 | CLI | Reason not shipped |
 | --- | --- |
 | `todo` | The target repositories track planned work in GitHub issues, not `TODO.md`; a `TODO.md` backlog would contradict them. |
@@ -161,8 +164,9 @@ Two `usr` CLIs ship: `scripts/standards` and `scripts/mdtool`. Both read the rep
 - **Manual-only.** 29 skills keep both hiding markers. Their one-line index is in `AGENTS.md`; a person can name a skill with `$<name>` or `/<name>` and Junior reads the file.
 - **No `SKILLS.md`.** The `AGENTS.md` index and this section replace the source guide.
 - **Standards.** `usr`'s coding standards are mirrored as a portable subset under `.agents/standards/`, with the CLI under `scripts/standards`. The target repository's own instructions win, so the fleet-specific stack standards are dropped and the TypeScript and GitHub Actions standards are adapted to Junior. The completion gate is one `select --base` run per changed repository, from the repository itself or from a sibling checkout.
+- **CLI allowlist.** `scripts/clis.list` names every shipped executable; `scripts/check` fails on an unlisted one, and rejects `todo` even if listed. `todo` stays out because junior and junior-prod track planned work in GitHub issues, and its workspace lookup assumes a home directory the sandbox does not have. A new CLI needs the rule above and a recorded reason.
 - **No new skills.** Every shipped procedure comes from `usr`. A new skill enters only through `campaign-plan` and preflight.
-- **Checker scope.** The forbidden-token rule covers the files Junior may act on: `AGENTS.md`, `UPSTREAM`, `docs/**`, the skills, the standards, both sync lists, and workflows. The README is excluded because it must name the dropped harnesses; `scripts/check` is excluded because it contains the patterns.
+- **Checker scope.** The forbidden-token rule covers the files Junior may act on: `AGENTS.md`, `UPSTREAM`, `docs/**`, the skills, the standards, both sync lists, `clis.list`, and workflows. The README is excluded because it must name the dropped harnesses; `scripts/check` is excluded because it contains the patterns.
 - **Publishing.** The repository is public, and `usr` is read-only.
 
 ## Checks
@@ -179,4 +183,4 @@ sh scripts/sync-from-usr --dry-run /path/to/usr
 
 `scripts/standards` reads the Git state of the current directory and defaults `--dir` to this repository. Run it from `repos/junior` or `repos/junior-prod` as `../jstack/scripts/standards select --base BASE`; the selected standards apply to the target repository, whose own instructions still win.
 
-`scripts/check` prints one line per rule and `check: ok`, or `fail <rule> <file>:<line>` per failure and exits 1. It also runs the standards validator, so a broken standard fails the same gate. CI runs `scripts/check` on push and pull request. The sync dry run should report 26 unchanged, 27 skipped, 2 standards unchanged, 9 standards skipped, and no updates. The standards tests create throwaway Git repositories under `.work/tmp/`.
+`scripts/check` prints one line per rule and `check: ok`, or `fail <rule> <file>:<line>` per failure and exits 1. It also runs the standards validator, so a broken standard fails the same gate, and fails on an executable in `scripts/` that `clis.list` does not name. CI runs `scripts/check` on push and pull request. The sync dry run should report 26 unchanged, 27 skipped, 2 standards unchanged, 9 standards skipped, and no updates. The standards tests create throwaway Git repositories under `.work/tmp/`.
