@@ -18,7 +18,7 @@ Permanent keeps follow the comment rule in the global `AGENTS.md`. Verify them a
 
 Check for an unresolved constraint before applying any deletion category below.
 
-- **Narration, banners, changelogs, `TODO` and `FIXME`, commented-out code:** delete when they carry no unresolved constraint. Version control is the archive, and a deferred task becomes a `todo` ticket when ticket edits are in scope. Judge the content, not the marker.
+- **Narration, banners, changelogs, `TODO` and `FIXME`, commented-out code:** delete when they carry no unresolved constraint. Version control is the archive, and a deferred task becomes a `TODO.md` ticket when ticket edits are in scope. Judge the content, not the marker.
 - **Pointers** to docs, plans, milestones, phases, or acceptance criteria: delete. Do not rewrite them into prose; the rationale goes through the next bullet. Accurate citations of external standards such as RFCs stay when they explain protocol behavior.
 - **Issue and PR links** stay only beside a comment that already states the constraint, so it reads without the link. A bare "see #123" for our own code's why is deleted and its cause fixed.
 - **A why, a constraint, or an excuse for a workaround in our own code:** check the claim against the code, callers, and relevant history. Remove the cause: rename, extract, narrow the type, split the state, delete the dead path, use the real API. A constraint that remains needs the cheapest check that rejects its violation, with an error naming the fix. Prove the protection before deleting its warning, using [verifier assessment](../do/references/verification.md) and historical replay for recurring defects. A ticket alone is not a replacement. Preserve a warning whose relevance or enforcement remains unresolved.
@@ -27,11 +27,11 @@ Check for an unresolved constraint before applying any deletion category below.
 
 ## Limits
 
-Respect the caller's edit boundary. `review` and other read-only requests change nothing, including comments and tickets. When comment edits are allowed but behavior changes are not (`ultrareview`, `docs-refresh`), remove narration and proven stale claims; preserve unresolved constraint warnings. Report each remaining finding with its symbol, constraint, proposed fix, comment evidence, `comment-cleanup` as `Fix with`, and a priority from its impact. File tickets only when the caller permits them. If enforcement is out of scope or unavailable, leave the warning and report that gap. Do not widen scope to fix other instances.
+Respect the caller's edit boundary. `review` and other read-only requests change nothing, including comments and tickets. When comment edits are allowed but behavior changes are not (`ultrareview`, or a docs-only pass), remove narration and proven stale claims; preserve unresolved constraint warnings. Report each remaining finding with its symbol, constraint, proposed fix, comment evidence, `comment-cleanup` as `Fix with`, and a priority from its impact. File tickets only when the caller permits them. If enforcement is out of scope or unavailable, leave the warning and report that gap. Do not widen scope to fix other instances.
 
 ## Verify
 
-Search the scope for comments and for documentation pointers before and after. With `mdtool` installed use `mdtool pointers`; otherwise `rg -n 'README|AGENTS|docs/|\.md|Phase|M[0-9]+'` over source comments, inspecting each match. The diff holds comment deletions and the named root-cause fixes only, with no fixture or executable strings changed.
+Search the scope for comments and for documentation pointers before and after with `rg -n 'README|AGENTS|docs/|\.md|Phase|M[0-9]+'`, inspecting each match. The diff holds comment deletions and the named root-cause fixes only, with no fixture or executable strings changed.
 
 **The test:** every removed constraint is proven obsolete or protected by a demonstrated guard; unresolved warnings remain visible, permitted comments retain their meaning, and the diff respects the caller's edit boundary.
 

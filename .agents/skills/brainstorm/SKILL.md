@@ -15,7 +15,7 @@ Surface what the owner should do next when they are out of ideas. The output is 
 - **Separate decided from undecided.** Work that is designed and approved but not started (an accepted RFC, a specced campaign, a parked milestone) is a legitimate top answer; present it as such, not as a novel thought. An attractive idea that contradicts a recorded decision is wrong, not bold.
 - **Rank, don't enumerate.** Pick a single top recommendation and order the rest. Do not hand back eight peers and let the owner re-decide.
 - **Honest zero.** If the survey turns up nothing worth doing, say so and show what was checked. Filler ideas disguised as ambition are a failure mode, not a service.
-- **No implementation.** Do not file tickets, edit code, or start work. End by offering the next step (`todo` for filing, `ultratriage` for deciding, direct execution) and let the owner pick.
+- **No implementation.** Do not file tickets, edit code, or start work. End by offering the next step (`TODO.md` for filing, `ultratriage` for deciding, direct execution) and let the owner pick.
 
 ## Survey
 
@@ -53,4 +53,4 @@ Order by evidence of value weighed against cost and risk. Prefer ideas whose evi
 - **Honorable mentions**: one line each, with their missing evidence or blocker.
 - **Wrong ideas** (when any arose): attractive-sounding candidates the evidence rejects, and why.
 - **Survey coverage**: what was read and what was not, so the shortlist's blind spots are visible.
-- Ask which, if any, to pursue; offer `todo` to file it, `ultratriage` to decide the broader backlog, or starting the work directly.
+- Ask which, if any, to pursue; offer to file it in `TODO.md`, `ultratriage` to decide the broader backlog, or starting the work directly.
