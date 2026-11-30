@@ -1,0 +1,12 @@
+# mode standard
+adapt cli-interrupt
+adapt durable-state
+adapt error-model
+adapt github-actions
+adapt lifecycle-concurrency
+adapt os-boundaries
+adapt portability
+keep  python
+adapt security
+keep  shell
+adapt typescript

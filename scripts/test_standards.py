@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+import importlib.machinery
+import importlib.util
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+CLI = ROOT / "scripts/standards"
+STANDARDS = ROOT / ".agents/standards"
+WORK = ROOT / ".work/tmp"
+
+
+def load_cli():
+    loader = importlib.machinery.SourceFileLoader("standards_cli", str(CLI))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+standards = load_cli()
+
+
+class Repo:
+    def __init__(self, root: Path):
+        self.root = root
+        root.mkdir()
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.email", "test@example.invalid")
+        self.git("config", "user.name", "Test")
+
+    def git(self, *args: str) -> None:
+        subprocess.run(("git", *args), cwd=self.root, check=True, capture_output=True)
+
+    def write(self, name: str, text: str) -> None:
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def commit(self) -> None:
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "c")
+
+
+def run(*args: str, cwd: Path, directory: Path = STANDARDS) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        (sys.executable, "-I", str(CLI), "--dir", str(directory), *args),
+        cwd=cwd, capture_output=True, text=True,
+    )
+
+
+def selected(result: subprocess.CompletedProcess[str]) -> set[str]:
+    assert result.returncode == 0, result.stderr
+    return {item["name"] for item in json.loads(result.stdout)}
+
+
+class PathTests(unittest.TestCase):
+    def test_gitignore_semantics(self):
+        cases = [
+            ("*.sh", "a/b/x.sh", True),
+            ("*.sh", "x.shx", False),
+            ("/build.sh", "build.sh", True),
+            ("/build.sh", "a/build.sh", False),
+            ("**/src/main.rs", "src/main.rs", True),
+            ("**/src/main.rs", "a/b/src/main.rs", True),
+            ("bin/", "x/bin/tool", True),
+            ("bin/", "bin", False),
+            ("?.py", "a.py", True),
+            ("?.py", "ab.py", False),
+        ]
+        for pattern, path, expected in cases:
+            with self.subTest(pattern=pattern, path=path):
+                self.assertEqual(expected, standards.paths_match([standards.compile_path(pattern)], path)[0])
+
+    def test_last_matching_pattern_wins(self):
+        patterns = [standards.compile_path(p) for p in ("*", "!*.md", "keep.md")]
+        self.assertEqual((False, "!*.md"), standards.paths_match(patterns, "docs/a.md"))
+        self.assertEqual((True, "keep.md"), standards.paths_match(patterns, "docs/keep.md"))
+
+
+class SelectTests(unittest.TestCase):
+    def setUp(self):
+        WORK.mkdir(parents=True, exist_ok=True)
+        self.tmp = tempfile.TemporaryDirectory(dir=WORK)
+        self.repo = Repo(Path(self.tmp.name) / "repo")
+        self.repo.write("app.py", "def f():\n    return 1\n")
+        self.repo.write("src/app.ts", "export const value = 1;\n")
+        self.repo.write("README.md", "hello\n")
+        self.repo.commit()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def select(self, *args: str) -> set[str]:
+        return selected(run("select", "--json", *args, cwd=self.repo.root))
+
+    def test_clean_tree_selects_nothing(self):
+        self.assertEqual(set(), self.select())
+
+    def test_added_content_selects_its_standard(self):
+        self.repo.write("app.py", "def f():\n    return 1\n\nsubprocess.run(cmd, shell=True)\n")
+        self.assertIn("security", self.select())
+
+    def test_unchanged_content_does_not_select(self):
+        self.repo.write("app.py", "subprocess.run(cmd, shell=True)\n")
+        self.repo.commit()
+        self.repo.write("app.py", "subprocess.run(cmd, shell=True)\nprint('more')\n")
+        self.assertNotIn("security", self.select())
+
+    def test_base_includes_committed_changes(self):
+        self.repo.write("app.py", "subprocess.run(cmd, shell=True)\n")
+        self.repo.commit()
+        self.assertIn("security", self.select("--base", "HEAD~1"))
+
+    def test_tree_selects_by_path(self):
+        self.assertIn("typescript", self.select("--tree"))
+
+    def test_explicit_file_selects_whole_content(self):
+        self.assertEqual({"typescript"}, self.select("src/app.ts"))
+
+
+class CheckTests(unittest.TestCase):
+    def setUp(self):
+        WORK.mkdir(parents=True, exist_ok=True)
+        self.tmp = tempfile.TemporaryDirectory(dir=WORK)
+        self.directory = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_repository_standards_are_valid(self):
+        result = run("check", cwd=ROOT)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("11 standards ok", result.stdout)
+
+    def test_invalid_example_fails_closed(self):
+        (self.directory / "fixture.md").write_text(
+            "+++\n"
+            'name = "fixture"\n'
+            'summary = "s"\n'
+            '[[trigger]]\n'
+            'paths = ["*.py"]\n'
+            "[examples]\n"
+            'match = ["notes.md"]\n'
+            "+++\n"
+            "# Fixture\n\n"
+            "## Code\n"
+        )
+        result = run("check", cwd=ROOT, directory=self.directory)
+        self.assertEqual(1, result.returncode)
+        self.assertIn("should match", result.stderr)
+
+    def test_missing_code_section_fails_closed(self):
+        (self.directory / "fixture.md").write_text(
+            "+++\n"
+            'name = "fixture"\n'
+            'summary = "s"\n'
+            '[[trigger]]\n'
+            'paths = ["*.py"]\n'
+            "[examples]\n"
+            'match = ["app.py"]\n'
+            "+++\n"
+            "# Fixture\n"
+        )
+        result = run("check", cwd=ROOT, directory=self.directory)
+        self.assertEqual(1, result.returncode)
+        self.assertIn("## Code", result.stderr)
+
+    def test_list_names_every_standard(self):
+        result = run("list", "--json", cwd=ROOT)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(11, len(json.loads(result.stdout)))
+
+
+if __name__ == "__main__":
+    unittest.main()

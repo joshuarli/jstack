@@ -2,6 +2,7 @@
 import argparse
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -75,6 +76,9 @@ def surface_files(root: Path) -> list[Path]:
     skills = root / ".agents/skills"
     if skills.is_dir():
         files.extend(p for p in skills.rglob("*") if p.is_file())
+    standards = root / ".agents/standards"
+    if standards.is_dir():
+        files.extend(standards.rglob("*.md"))
     workflows = root / ".github/workflows"
     if workflows.is_dir():
         files.extend(p for p in workflows.iterdir() if p.suffix in (".yml", ".yaml"))
@@ -245,6 +249,44 @@ def main() -> int:
             if skill.name not in seen:
                 fail("sync", skills_dir / skill.name, 1, "skill is not in sync.list")
 
+    standards_dir = root / ".agents/standards"
+    standards_list = root / "scripts/standards.list"
+    standards: list[str] = []
+    if not standards_list.is_file():
+        fail("standards", standards_list, 1, "missing standards.list")
+    else:
+        seen_standards: set[str] = set()
+        for number, raw in enumerate(standards_list.read_text(encoding="utf-8").splitlines(), 1):
+            line = raw.split("#", 1)[0].strip()
+            if not line:
+                continue
+            fields = line.split()
+            if len(fields) != 2:
+                fail("standards", standards_list.relative_to(root), number, "expected mode and standard")
+                continue
+            mode, name = fields
+            if mode not in ("keep", "adapt"):
+                fail("standards", standards_list.relative_to(root), number, f"unknown mode {mode!r}")
+            if not NAME_RE.match(name):
+                fail("standards", standards_list.relative_to(root), number, f"invalid standard name {name!r}")
+            if name in seen_standards:
+                fail("standards", standards_list.relative_to(root), number, f"duplicate {name!r}")
+            seen_standards.add(name)
+            standards.append(name)
+            if not (standards_dir / f"{name}.md").is_file():
+                fail("standards", standards_list.relative_to(root), number, f"missing standard {name!r}")
+        if standards_dir.is_dir():
+            for path in sorted(standards_dir.glob("*.md")):
+                if path.stem not in seen_standards:
+                    fail("standards", path.relative_to(root), 1, "standard is not in standards.list")
+        result = subprocess.run(
+            (sys.executable, str(root / "scripts/standards"), "--dir", str(standards_dir), "check"),
+            capture_output=True, text=True,
+        )
+        if result.returncode:
+            for message in (result.stderr or result.stdout).splitlines():
+                fail("standards", standards_dir, 1, message.removeprefix("standards: "))
+
     index: set[str] = set()
     if agents_md.is_file():
         index = set(INDEX_RE.findall(agents_md.read_text(encoding="utf-8")))
@@ -287,6 +329,7 @@ def main() -> int:
     print(f"ok links {links}")
     print(f"ok names {counts['frontmatter']}")
     print(f"ok sync {len(entries)}")
+    print(f"ok standards {len(standards)}")
     print(f"ok index {len(index)}")
     print(f"ok upstream+pins {len(workflows)}")
     print("check: ok")

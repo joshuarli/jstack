@@ -52,6 +52,12 @@ Most skills are listed to the model and may be chosen from an ordinary request. 
 - Keep changes focused. Fix the cause, not the symptom. If a workaround is unavoidable, say what removes it in the reply.
 - No speculative abstractions, config knobs, or compatibility shims unless asked. Delete dead code instead of deprecating it. Fail loudly; do not add silent defaults.
 
+## Coding standards
+
+`.agents/standards/<name>.md` holds the coding standards. Each declares the paths, shebangs, and added-line patterns that select it, so the change chooses them, not memory. `scripts/standards list` prints them, `scripts/standards explain FILE` shows why a trigger matched, and `scripts/standards check` validates them.
+
+Before reporting code changes done, run `standards select --base BASE` in each repository you changed, where `BASE` is the revision before your work. From this repository that is `scripts/standards select --base BASE`; from a sibling checkout such as `repos/junior` or `repos/junior-prod` it is `../jstack/scripts/standards select --base BASE`. Read every selected standard's `## Code` section and apply it to the lines the change touched. No output means no standard applies. The target repository's own instructions win where they are more specific, including its `AGENTS.md`, policies, and checks.
+
 ## Tests and verification
 
 - Test observable behavior and invariants, not trivia. Write the test first when behavior is clear.
