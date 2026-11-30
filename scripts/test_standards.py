@@ -18,6 +18,7 @@ def load_cli():
     loader = importlib.machinery.SourceFileLoader("standards_cli", str(CLI))
     spec = importlib.util.spec_from_loader(loader.name, loader)
     module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
     loader.exec_module(module)
     return module
 
