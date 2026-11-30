@@ -14,6 +14,7 @@ It is a personal configuration, not a distributable library. There is no license
 - `docs/performance.md` — the longer performance method linked from `AGENTS.md` and several skills.
 - `scripts/check` — the contract checker.
 - `scripts/standards` — selects standards for a diff, tree, or file list; also validates them.
+- `scripts/mdtool` — read-only audit of Markdown, MDX, reStructuredText, and the code that points at those docs.
 - `scripts/sync-from-usr` — the one-way re-derivation script; `scripts/sync.list` and `scripts/standards.list` are its allowlists; `scripts/normalize_skill.py` normalizes copied frontmatter and agent markers.
 - `scripts/test_standards.py` — the standards-selection tests.
 - `UPSTREAM` — the source URL and SHA.
@@ -22,7 +23,7 @@ It is a personal configuration, not a distributable library. There is no license
 
 Source: <https://github.com/joshuarli/usr> at `4a98f5c748d66be30b146f3d2dcc4cfcf86c8ba9`, recorded in `UPSTREAM`.
 
-The source has 77 skill directories and 22 standards; [Classification](#classification) records every decision. The standards are a portable subset of `usr`'s `dotfiles/base/.agents/standards`; the source's fleet stack, home paths, and unavailable tools are removed or replaced with the target repository's own. The selector is adapted from `usr`'s `tools/standards/standards.py` at the same SHA, with the reviewer worktree and PostToolUse hook omitted because the sandbox has no `worktree-retire` and the `review` skill owns reviews.
+The source has 77 skill directories and 22 standards; [Classification](#classification) records every decision. The standards are a portable subset of `usr`'s `dotfiles/base/.agents/standards`; the source's fleet stack, home paths, and unavailable tools are removed or replaced with the target repository's own. The selector and `scripts/mdtool` are adapted from `usr`'s `tools/` at the same SHA, with the reviewer worktree and PostToolUse hook omitted because the sandbox has no `worktree-retire` and the `review` skill owns reviews.
 
 The `$`/`/` routing rule, the two hiding markers, the 32 KiB platform budget, and the sandbox inventory are taken from Junior's documented behavior. The repository is verified against those constraints by `scripts/check`; it cannot test Junior itself.
 
@@ -139,6 +140,20 @@ The source has 22 standards: this repository ships 11 and drops 11. `kept` means
 | `swift` | dropped | The iOS client is not part of a jstack working session. |
 | `solid` | dropped | The Junior dashboard uses React. |
 
+### CLIs
+
+Two `usr` CLIs ship: `scripts/standards` and `scripts/mdtool`. Both read the repository they run in, so a sibling checkout uses `../jstack/scripts/<name>`. `mdtool` is read-only, uses only the standard library and read-only git, and carries 86 embedded tests (`scripts/mdtool selftest`).
+
+| CLI | Reason not shipped |
+| --- | --- |
+| `todo` | The target repositories track planned work in GitHub issues, not `TODO.md`; a `TODO.md` backlog would contradict them. |
+| `fastermod` | A host binary; the sandbox does not build it. |
+| `worktree-create`, `worktree-remove`, `worktree-retire` | The sandbox uses `.work/wt`; it has no leases or reachable-commit check. |
+| `decide` | Subagent tier routing; jstack has no lanes or model bridge. |
+| `git-review` | The `review` skill owns reviews. |
+| `jactionlint` | A binary; the `github-actions` standard states the rules it would check. |
+| `stats`, `stuff`, `experiment`, `muse`, `bctl`, `session-inspect`, `cleanup-sessions` | Host, fleet, harness, or local session store. |
+
 ## Decisions to check
 
 - **Classification.** Drop when a load-bearing procedure needs a named harness, a local-only tool, a home path, session transcripts, model-tier routing, or a service the sandbox lacks; adapt when the body is portable and the edits are names, links, or a few procedure lines; keep when the body works after frontmatter normalization. A tie goes to drop.
@@ -155,6 +170,9 @@ The source has 22 standards: this repository ships 11 and drops 11. `kept` means
 ```sh
 python3 scripts/check
 python3 scripts/standards check
+python3 scripts/standards select --base BASE
+python3 scripts/mdtool check --since BASE
+python3 scripts/mdtool selftest
 python3 scripts/test_standards.py
 sh scripts/sync-from-usr --dry-run /path/to/usr
 ```

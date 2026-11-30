@@ -54,9 +54,11 @@ Most skills are listed to the model and may be chosen from an ordinary request. 
 
 ## Coding standards
 
-`.agents/standards/<name>.md` holds the coding standards. Each declares the paths, shebangs, and added-line patterns that select it, so the change chooses them, not memory. `scripts/standards list` prints them, `scripts/standards explain FILE` shows why a trigger matched, and `scripts/standards check` validates them.
+`.agents/standards/<name>.md` holds coding standards; each declares the paths, shebangs, and added lines that select it. `scripts/standards check` validates them.
 
-Before reporting code changes done, run `standards select --base BASE` in each repository you changed, where `BASE` is the revision before your work. From this repository that is `scripts/standards select --base BASE`; from a sibling checkout such as `repos/junior` or `repos/junior-prod` it is `../jstack/scripts/standards select --base BASE`. Read every selected standard's `## Code` section and apply it to the lines the change touched. No output means no standard applies. The target repository's own instructions win where they are more specific, including its `AGENTS.md`, policies, and checks.
+Before reporting code changes done, run `scripts/standards select --base BASE` in each repository you changed (`../jstack/scripts/standards` from a sibling checkout). Apply every selected `## Code` to the lines the change touched. No output means none applies. The target repository's instructions win.
+
+For Markdown, MDX, or RST changes, run `scripts/mdtool check --since BASE` (from a sibling checkout, `../jstack/scripts/mdtool check --since BASE`) and fix new findings.
 
 ## Tests and verification
 
