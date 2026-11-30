@@ -87,10 +87,11 @@ tmp="$ROOT/.work/tmp/sync.$$"
 rm -rf "$tmp"
 mkdir -p "$tmp"
 
-trap 'rm -rf "$tmp"' EXIT
-trap 'rm -rf "$tmp"; trap - 0 INT TERM HUP; kill -INT $$' INT
-trap 'rm -rf "$tmp"; trap - 0 INT TERM HUP; kill -TERM $$' TERM
-trap 'rm -rf "$tmp"; trap - 0 INT TERM HUP; kill -HUP $$' HUP
+rc=0
+trap 'rc=$?; if ! rm -rf "$tmp"; then printf "%s\n" "sync-from-usr: could not remove $tmp" >&2; fi; exit "$rc"' EXIT
+trap 'printf "%s\n" "sync-from-usr: interrupted" >&2; rm -rf "$tmp" || printf "%s\n" "sync-from-usr: could not remove $tmp" >&2; trap - 0 INT TERM HUP; kill -INT $$' INT
+trap 'printf "%s\n" "sync-from-usr: interrupted" >&2; rm -rf "$tmp" || printf "%s\n" "sync-from-usr: could not remove $tmp" >&2; trap - 0 INT TERM HUP; kill -TERM $$' TERM
+trap 'printf "%s\n" "sync-from-usr: interrupted" >&2; rm -rf "$tmp" || printf "%s\n" "sync-from-usr: could not remove $tmp" >&2; trap - 0 INT TERM HUP; kill -HUP $$' HUP
 
 names="$tmp/names"
 : > "$names"
