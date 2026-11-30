@@ -22,7 +22,7 @@ It is a personal configuration, not a distributable library. There is no license
 
 Source: <https://github.com/joshuarli/usr> at `4a98f5c748d66be30b146f3d2dcc4cfcf86c8ba9`, recorded in `UPSTREAM`.
 
-The source has 77 skill directories and 22 standards; [Classification](#classification) records every decision. The standards are a portable subset of `usr`'s `dotfiles/base/.agents/standards`; the source's fleet stack, home paths, and unavailable tools are removed or replaced with the target repository's own.
+The source has 77 skill directories and 22 standards; [Classification](#classification) records every decision. The standards are a portable subset of `usr`'s `dotfiles/base/.agents/standards`; the source's fleet stack, home paths, and unavailable tools are removed or replaced with the target repository's own. The selector is adapted from `usr`'s `tools/standards/standards.py` at the same SHA, with the reviewer worktree and PostToolUse hook omitted because the sandbox has no `worktree-retire` and the `review` skill owns reviews.
 
 The `$`/`/` routing rule, the two hiding markers, the 32 KiB platform budget, and the sandbox inventory are taken from Junior's documented behavior. The repository is verified against those constraints by `scripts/check`; it cannot test Junior itself.
 
