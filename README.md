@@ -17,6 +17,7 @@ It is a personal configuration, not a distributable library. There is no license
 - `scripts/mdtool` — read-only audit of Markdown, MDX, reStructuredText, and the code that points at those docs.
 - `scripts/clis.list` — the shipped-CLI allowlist; `scripts/check` fails on an unlisted executable.
 - `scripts/sync-from-usr` — the one-way re-derivation script; `scripts/sync.list` and `scripts/standards.list` are its allowlists; `scripts/normalize_skill.py` normalizes copied frontmatter and agent markers.
+- `scripts/test_check.py` — the checker tests.
 - `scripts/test_standards.py` — the standards-selection tests.
 - `UPSTREAM` — the source URL and SHA.
 
@@ -166,7 +167,7 @@ The rule for a new CLI: it must be read-only or write only its own record, use t
 - **Standards.** `usr`'s coding standards are mirrored as a portable subset under `.agents/standards/`, with the CLI under `scripts/standards`. The target repository's own instructions win, so the fleet-specific stack standards are dropped and the TypeScript and GitHub Actions standards are adapted to Junior. The completion gate is one `select --base` run per changed repository, from the repository itself or from a sibling checkout.
 - **CLI allowlist.** `scripts/clis.list` names every shipped executable; `scripts/check` fails on an unlisted one, and rejects `todo` even if listed. `todo` stays out because junior and junior-prod track planned work in GitHub issues, and its workspace lookup assumes a home directory the sandbox does not have. A new CLI needs the rule above and a recorded reason.
 - **No new skills.** Every shipped procedure comes from `usr`. A new skill enters only through `campaign-plan` and preflight.
-- **Checker scope.** The forbidden-token rule covers the files Junior may act on: `AGENTS.md`, `UPSTREAM`, `docs/**`, the skills, the standards, both sync lists, `clis.list`, and workflows. The README is excluded because it must name the dropped harnesses; `scripts/check` is excluded because it contains the patterns.
+- **Checker scope.** The forbidden-token rule covers the repository's instruction and maintenance surface: `AGENTS.md`, `UPSTREAM`, `docs/**`, the skills, the standards, both sync lists, `clis.list`, and workflows. The README is excluded because it must name the dropped harnesses; `scripts/check` is excluded because it contains the patterns.
 - **Publishing.** The repository is public, and `usr` is read-only.
 
 ## Checks
@@ -177,6 +178,7 @@ python3 scripts/standards check
 python3 scripts/standards select --base BASE
 python3 scripts/mdtool check --since BASE
 python3 scripts/mdtool selftest
+python3 scripts/test_check.py
 python3 scripts/test_standards.py
 sh scripts/sync-from-usr --dry-run /path/to/usr
 ```

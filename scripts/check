@@ -66,7 +66,7 @@ def policy_only(path: Path) -> bool:
 
 def surface_files(root: Path) -> list[Path]:
     files: list[Path] = []
-    for rel in ("AGENTS.md", "UPSTREAM", "scripts/sync.list"):
+    for rel in ("AGENTS.md", "UPSTREAM", "scripts/sync.list", "scripts/standards.list", "scripts/clis.list"):
         path = root / rel
         if path.is_file():
             files.append(path)
