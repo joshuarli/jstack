@@ -1,0 +1,297 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+
+VERSION = "1"
+ALLOWED_KEYS = {"name", "description", "disable-model-invocation"}
+FORBIDDEN_LITERALS = ("~/", "harnesses.json", "sh sync")
+HARNESS_RE = re.compile(r"(?i)\bmuse\b|opencode")
+LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+INDEX_RE = re.compile(r"^- `([a-z0-9-]+)`: ", re.M)
+NAME_RE = re.compile(r"^[a-z0-9-]+$")
+SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+
+
+def scalar(value: str, where: str) -> str:
+    value = value.strip()
+    if value.startswith('"'):
+        try:
+            decoded = json.loads(value)
+        except ValueError as exc:
+            raise ValueError(f"{where}: invalid quoted description: {exc}") from exc
+        if not isinstance(decoded, str):
+            raise ValueError(f"{where}: quoted value is not a string")
+        return decoded
+    if value.startswith("'"):
+        if not value.endswith("'") or len(value) < 2:
+            raise ValueError(f"{where}: unterminated single-quoted value")
+        return value[1:-1].replace("''", "'")
+    return value
+
+
+def frontmatter(path: Path) -> dict[str, str]:
+    text = path.read_text(encoding="utf-8")
+    if not text.startswith("---\n"):
+        raise ValueError("missing opening frontmatter")
+    end = text.find("\n---\n", 4)
+    if end < 0:
+        raise ValueError("missing closing frontmatter")
+    fields: dict[str, str] = {}
+    for offset, raw in enumerate(text[4:end].splitlines(), 2):
+        if not raw.strip():
+            continue
+        if raw[0].isspace():
+            raise ValueError(f"line {offset}: nested or continued value")
+        if ":" not in raw:
+            raise ValueError(f"line {offset}: not a key")
+        key, value = raw.split(":", 1)
+        if key not in ALLOWED_KEYS:
+            raise ValueError(f"line {offset}: key '{key}' is not allowed")
+        if key in fields:
+            raise ValueError(f"line {offset}: duplicate key '{key}'")
+        if key == "description" and value.strip()[:1] in (">", "|"):
+            raise ValueError(f"line {offset}: block scalar description")
+        fields[key] = scalar(value, f"line {offset}")
+    return fields
+
+
+def policy_only(path: Path) -> bool:
+    lines = [line.rstrip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return lines == ["policy:", "  allow_implicit_invocation: false"]
+
+
+def surface_files(root: Path) -> list[Path]:
+    files: list[Path] = []
+    for rel in ("AGENTS.md", "UPSTREAM", "scripts/sync.list"):
+        path = root / rel
+        if path.is_file():
+            files.append(path)
+    docs = root / "docs"
+    if docs.is_dir():
+        files.extend(p for p in docs.rglob("*.md") if p != root / "docs/roadmap.md")
+    skills = root / ".agents/skills"
+    if skills.is_dir():
+        files.extend(p for p in skills.rglob("*") if p.is_file())
+    workflows = root / ".github/workflows"
+    if workflows.is_dir():
+        files.extend(p for p in workflows.iterdir() if p.suffix in (".yml", ".yaml"))
+    return files
+
+
+def strip_fences(text: str) -> str:
+    text = re.sub(r"(?ms)^```[^\n]*\n.*?^```\s*$", "", text)
+    text = re.sub(r"(?ms)^~~~[^\n]*\n.*?^~~~\s*$", "", text)
+    return text
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        prog="check",
+        description="Check the Junior instruction repository contract.",
+        epilog="example: python3 scripts/check --root .work/tmp/copy",
+    )
+    parser.add_argument("--version", action="version", version=f"check {VERSION}")
+    parser.add_argument("--root", default=None, help="repository root to check")
+    args = parser.parse_args()
+    root = Path(args.root).resolve() if args.root else Path(__file__).resolve().parent.parent
+    skills_dir = root / ".agents/skills"
+    errors: list[str] = []
+    counts: dict[str, int] = {}
+
+    def fail(rule: str, path: Path, line: int, detail: str) -> None:
+        try:
+            shown = path.relative_to(root)
+        except ValueError:
+            shown = path
+        errors.append(f"fail {rule} {shown}:{line} {detail}")
+
+    skill_dirs = sorted(p for p in skills_dir.iterdir() if p.is_dir()) if skills_dir.is_dir() else []
+    manual: set[str] = set()
+    listed_desc_bytes = 0
+
+    for skill in skill_dirs:
+        name = skill.name
+        skill_md = skill / "SKILL.md"
+        if not name or not NAME_RE.match(name):
+            fail("frontmatter", skill, 1, "directory name is not a skill name")
+            continue
+        if not skill_md.is_file():
+            fail("frontmatter", skill_md, 1, "missing SKILL.md")
+            continue
+        try:
+            fields = frontmatter(skill_md)
+        except ValueError as exc:
+            fail("frontmatter", skill_md, 1, str(exc))
+            continue
+        if fields.get("name") != name:
+            fail("frontmatter", skill_md, 2, f"name {fields.get('name')!r} does not match directory {name!r}")
+        description = fields.get("description")
+        if not description:
+            fail("frontmatter", skill_md, 3, "description is empty")
+        else:
+            listed_desc_bytes += 0 if fields.get("disable-model-invocation") == "true" else len(description.encode())
+
+        agents = skill / "agents"
+        policy = False
+        if agents.is_dir():
+            extra = [p.name for p in agents.iterdir() if p.name != "openai.yaml"]
+            if extra:
+                fail("hiding", agents, 1, f"unexpected agents file(s): {', '.join(sorted(extra))}")
+            policy_file = agents / "openai.yaml"
+            if policy_file.exists():
+                if not policy_only(policy_file):
+                    fail("hiding", policy_file, 1, "openai.yaml is not the policy-only marker")
+                else:
+                    policy = True
+            else:
+                fail("hiding", agents, 1, "agents directory has no openai.yaml")
+        marker = fields.get("disable-model-invocation") == "true"
+        if marker != policy:
+            fail(
+                "hiding",
+                skill_md,
+                2,
+                "disable-model-invocation and agents/openai.yaml must agree",
+            )
+        if marker and policy:
+            manual.add(name)
+
+    counts["frontmatter"] = len(skill_dirs)
+    counts["hiding"] = len(manual)
+
+    agents_md = root / "AGENTS.md"
+    if not agents_md.is_file():
+        fail("budget", agents_md, 1, "missing AGENTS.md")
+        agents_bytes = 0
+    else:
+        agents_bytes = len(agents_md.read_bytes())
+    if agents_bytes > 8192:
+        fail("budget", agents_md, 1, f"AGENTS.md is {agents_bytes} bytes, over 8192")
+    if listed_desc_bytes > 20480:
+        fail("budget", root / ".agents/skills", 1, f"listed descriptions are {listed_desc_bytes} bytes, over 20480")
+    total = agents_bytes + listed_desc_bytes
+    if total > 28672:
+        fail("budget", agents_md, 1, f"AGENTS.md plus listed descriptions is {total} bytes, over 28672")
+
+    token_files = 0
+    for path in surface_files(root):
+        token_files += 1
+        rel = path.relative_to(root)
+        for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            for literal in FORBIDDEN_LITERALS:
+                if literal in line:
+                    fail("tokens", rel, number, f"contains {literal!r}")
+            match = HARNESS_RE.search(line)
+            if match:
+                fail("tokens", rel, number, f"contains {match.group(0)!r}")
+
+    links = 0
+    for path in root.rglob("*.md"):
+        try:
+            relative = path.relative_to(root)
+        except ValueError:
+            continue
+        if ".work" in relative.parts or ".git" in relative.parts:
+            continue
+        text = strip_fences(path.read_text(encoding="utf-8", errors="replace"))
+        for number, line in enumerate(text.splitlines(), 1):
+            for target in LINK_RE.findall(line):
+                links += 1
+                if target.startswith(("http://", "https://", "mailto:", "#")):
+                    continue
+                cleaned = target.split("#", 1)[0]
+                if not cleaned:
+                    continue
+                if cleaned.startswith(("/", "~")):
+                    fail("links", path.relative_to(root), number, f"absolute or home link {target!r}")
+                    continue
+                resolved = (path.parent / cleaned).resolve()
+                if not resolved.exists():
+                    fail("links", path.relative_to(root), number, f"missing link target {target!r}")
+
+    for banned in ("agent-browser", "docs-refresh"):
+        if (skills_dir / banned).exists():
+            fail("names", skills_dir / banned, 1, f"skill name {banned!r} is reserved")
+
+    list_path = root / "scripts/sync.list"
+    entries: list[str] = []
+    if not list_path.is_file():
+        fail("sync", list_path, 1, "missing sync.list")
+    else:
+        seen: set[str] = set()
+        for number, raw in enumerate(list_path.read_text(encoding="utf-8").splitlines(), 1):
+            line = raw.split("#", 1)[0].strip()
+            if not line:
+                continue
+            fields = line.split()
+            if len(fields) != 2:
+                fail("sync", list_path.relative_to(root), number, "expected mode and skill")
+                continue
+            mode, name = fields
+            if mode not in ("keep", "adapt"):
+                fail("sync", list_path.relative_to(root), number, f"unknown mode {mode!r}")
+            if not NAME_RE.match(name):
+                fail("sync", list_path.relative_to(root), number, f"invalid skill name {name!r}")
+            if name in seen:
+                fail("sync", list_path.relative_to(root), number, f"duplicate {name!r}")
+            seen.add(name)
+            entries.append(name)
+            if not (skills_dir / name).is_dir():
+                fail("sync", list_path.relative_to(root), number, f"missing skill directory {name!r}")
+        for skill in skill_dirs:
+            if skill.name not in seen:
+                fail("sync", skills_dir / skill.name, 1, "skill is not in sync.list")
+
+    index: set[str] = set()
+    if agents_md.is_file():
+        index = set(INDEX_RE.findall(agents_md.read_text(encoding="utf-8")))
+    if index != manual:
+        for name in sorted(manual - index):
+            fail("index", agents_md, 1, f"manual skill {name!r} is missing from the index")
+        for name in sorted(index - manual):
+            fail("index", agents_md, 1, f"index names {name!r}, which is not manual-only")
+
+    upstream = root / "UPSTREAM"
+    if not upstream.is_file():
+        fail("upstream", upstream, 1, "missing UPSTREAM")
+    else:
+        lines = upstream.read_text(encoding="utf-8").splitlines()
+        if len(lines) != 2 or not lines[0].startswith("https://") or not SHA_RE.match(lines[1]):
+            fail("upstream", upstream, 1, "expected a URL line and a 40-hex SHA line")
+
+    workflows = sorted(p for p in (root / ".github/workflows").glob("*") if p.suffix in (".yml", ".yaml"))
+    if not workflows:
+        fail("pins", root / ".github/workflows", 1, "no workflow file")
+    for path in workflows:
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            match = re.search(r"\buses:\s*(\S+)", line)
+            if not match:
+                continue
+            ref = match.group(1).rsplit("@", 1)
+            if len(ref) != 2 or not SHA_RE.match(ref[1]):
+                fail("pins", path.relative_to(root), number, f"action {match.group(1)!r} is not pinned to a commit SHA")
+
+    if errors:
+        for error in errors:
+            print(error, file=sys.stderr)
+        print(f"check: {len(errors)} failures", file=sys.stderr)
+        return 1
+
+    print(f"ok frontmatter {counts['frontmatter']}")
+    print(f"ok hiding {counts['hiding']}")
+    print(f"ok budget {total}/28672 (agents {agents_bytes}, descriptions {listed_desc_bytes})")
+    print(f"ok tokens {token_files} files")
+    print(f"ok links {links}")
+    print(f"ok names {counts['frontmatter']}")
+    print(f"ok sync {len(entries)}")
+    print(f"ok index {len(index)}")
+    print(f"ok upstream+pins {len(workflows)}")
+    print("check: ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

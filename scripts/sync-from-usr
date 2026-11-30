@@ -1,0 +1,209 @@
+#!/bin/sh
+set -eu
+
+unset CDPATH
+script_dir=$(dirname "$0")
+ROOT=$(cd -P "$script_dir/.." && pwd)
+LIST="$ROOT/scripts/sync.list"
+UPSTREAM="$ROOT/UPSTREAM"
+SKILLS="$ROOT/.agents/skills"
+VERSION=1
+
+usage() {
+    cat <<'EOF'
+usage: sync-from-usr [--dry-run] [--force] [--allow-newer] PATH
+
+PATH is a joshuarli/usr checkout. Only skills named in scripts/sync.list are
+copied, with the metadata block and non-policy agents files removed. Adapted
+skills are not overwritten without --force. A HEAD that differs from UPSTREAM
+needs --allow-newer.
+
+example: sh scripts/sync-from-usr --dry-run ../usr
+EOF
+}
+
+dry=0
+force=0
+allow_newer=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --dry-run) dry=1 ;;
+        --force) force=1 ;;
+        --allow-newer) allow_newer=1 ;;
+        --version) printf '%s\n' "sync-from-usr $VERSION"; exit 0 ;;
+        -h|--help) usage; exit 0 ;;
+        -*) usage >&2; exit 2 ;;
+        *) break ;;
+    esac
+    shift
+done
+if [ $# -eq 0 ]; then
+    usage
+    exit 0
+fi
+if [ $# -ne 1 ]; then
+    usage >&2
+    exit 2
+fi
+SRC=$1
+BASE="$SRC/dotfiles/base/.agents/skills"
+
+if [ ! -d "$BASE" ]; then
+    echo "sync-from-usr: $BASE is not a usr skills directory" >&2
+    exit 2
+fi
+if [ ! -f "$LIST" ]; then
+    echo "sync-from-usr: missing $LIST" >&2
+    exit 2
+fi
+if [ ! -f "$UPSTREAM" ]; then
+    echo "sync-from-usr: missing $UPSTREAM" >&2
+    exit 2
+fi
+
+expected=$(sed -n '2p' "$UPSTREAM")
+source_head=$(git -C "$SRC" rev-parse HEAD 2>/dev/null) || {
+    echo "sync-from-usr: $SRC is not a git checkout" >&2
+    exit 2
+}
+if [ "$source_head" != "$expected" ]; then
+    if [ "$allow_newer" -eq 0 ]; then
+        echo "sync-from-usr: source HEAD $source_head differs from UPSTREAM $expected; pass --allow-newer for a re-derivation" >&2
+        exit 2
+    fi
+    echo "sync-from-usr: using newer source HEAD $source_head" >&2
+fi
+dirty=$(git -C "$SRC" status --porcelain) || {
+    echo "sync-from-usr: cannot read the source status" >&2
+    exit 2
+}
+if [ -n "$dirty" ]; then
+    echo "sync-from-usr: source checkout is dirty; commit or stash it first" >&2
+    exit 2
+fi
+
+mkdir -p "$SKILLS" "$ROOT/.work/tmp"
+tmp="$ROOT/.work/tmp/sync.$$"
+rm -rf "$tmp"
+mkdir -p "$tmp"
+
+trap 'rm -rf "$tmp"' EXIT
+trap 'rm -rf "$tmp"; trap - 0 INT TERM HUP; kill -INT $$' INT
+trap 'rm -rf "$tmp"; trap - 0 INT TERM HUP; kill -TERM $$' TERM
+trap 'rm -rf "$tmp"; trap - 0 INT TERM HUP; kill -HUP $$' HUP
+
+names="$tmp/names"
+: > "$names"
+total=0
+added=0
+updated=0
+unchanged=0
+skipped=0
+
+while IFS= read -r raw || [ -n "$raw" ]; do
+    line=${raw%%#*}
+    if ! read -r mode name extra <<EOF
+$line
+EOF
+    then
+        continue
+    fi
+    if [ -z "${mode:-}" ]; then
+        continue
+    fi
+    if [ -n "${extra:-}" ] || [ -z "${name:-}" ]; then
+        echo "sync-from-usr: expected 'mode skill' in sync.list: $raw" >&2
+        exit 2
+    fi
+    case "$mode" in
+        keep|adapt) ;;
+        *) echo "sync-from-usr: unknown mode '$mode'" >&2; exit 2 ;;
+    esac
+    case "$name" in
+        ''|*[!a-z0-9-]*) echo "sync-from-usr: invalid skill name '$name'" >&2; exit 2 ;;
+    esac
+    if grep -qx "$name" "$names"; then
+        echo "sync-from-usr: duplicate skill '$name'" >&2
+        exit 2
+    fi
+    printf '%s\n' "$name" >> "$names"
+    total=$((total + 1))
+
+    src="$BASE/$name"
+    dest="$SKILLS/$name"
+    if [ ! -d "$src" ]; then
+        echo "sync-from-usr: source skill '$name' is missing" >&2
+        exit 2
+    fi
+    if [ "$mode" = adapt ] && [ -d "$dest" ] && [ "$force" -eq 0 ]; then
+        echo "skip adapted $name"
+        skipped=$((skipped + 1))
+        continue
+    fi
+
+    work="$tmp/$name"
+    cp -R "$src" "$work"
+    python3 "$ROOT/scripts/normalize_skill.py" "$work"
+
+    if [ -d "$work/agents" ]; then
+        for entry in "$work/agents"/*; do
+            [ -e "$entry" ] || continue
+            base=$(basename "$entry")
+            if [ "$base" = openai.yaml ] && grep -qx '  allow_implicit_invocation: false' "$entry"; then
+                continue
+            fi
+            rm -rf "$entry"
+        done
+        rmdir "$work/agents" 2>/dev/null || true
+    fi
+
+    if [ ! -d "$dest" ]; then
+        change=add
+    elif diff -rq "$work" "$dest" >/dev/null 2>&1; then
+        change=unchanged
+    else
+        change=update
+    fi
+
+    if [ "$dry" -eq 1 ]; then
+        echo "$change $name"
+    else
+        case "$change" in
+            add|update)
+                old="$tmp/old.$name"
+                if [ -d "$dest" ]; then
+                    mv "$dest" "$old"
+                fi
+                if ! mv "$work" "$dest"; then
+                    if [ -d "$old" ]; then
+                        mv "$old" "$dest"
+                    fi
+                    exit 1
+                fi
+                rm -rf "$old"
+                echo "$change $name"
+                ;;
+            unchanged)
+                echo "unchanged $name"
+                ;;
+        esac
+    fi
+    case "$change" in
+        add) added=$((added + 1)) ;;
+        update) updated=$((updated + 1)) ;;
+        unchanged) unchanged=$((unchanged + 1)) ;;
+    esac
+done < "$LIST"
+
+status=0
+for dir in "$SKILLS"/*; do
+    [ -d "$dir" ] || continue
+    name=$(basename "$dir")
+    if ! grep -qx "$name" "$names"; then
+        echo "sync-from-usr: unlisted skill '$name'" >&2
+        status=2
+    fi
+done
+
+echo "sync: $total skills (added $added, updated $updated, unchanged $unchanged, skipped $skipped)"
+exit "$status"
