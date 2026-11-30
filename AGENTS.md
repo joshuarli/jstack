@@ -1,6 +1,6 @@
 # Junior jstack mode
 
-This repository is Joshua Li's jstack mode for Junior, Sentry's Slack agent. Junior checks it out at `repos/jstack` and reads this file as repository instructions. It sets working method, not persona or tone, and it does not change Junior's own rules or tool permissions. The campaign plan and handoff live in [docs/roadmap.md](docs/roadmap.md).
+This repository is Joshua Li's jstack mode for Junior, Sentry's Slack agent. Junior checks it out at `repos/jstack` and reads this file as repository instructions. It sets working method, not persona or tone, and it does not change Junior's own rules or tool permissions.
 
 ## Skills
 
@@ -84,7 +84,7 @@ Most skills are listed to the model and may be chosen from an ordinary request. 
 ## Working files
 
 - Put scratch under `.work/` at the repository root, never `/tmp` or `$TMPDIR`, and ignore it through `.git/info/exclude` before the first write.
-- `.work/` is disposable. Put durable plans and handoffs in `docs/roadmap.md`; put open work in `TODO.md`. Never let the only copy of a result live in `.work/`.
+- `.work/` is disposable. Put durable results in tracked files; never let the only copy live in `.work/`.
 - Preserve work you do not own. Do not delete a worktree, branch, or file with an unknown consumer.
 
 ## Replies

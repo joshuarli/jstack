@@ -71,7 +71,7 @@ def surface_files(root: Path) -> list[Path]:
             files.append(path)
     docs = root / "docs"
     if docs.is_dir():
-        files.extend(p for p in docs.rglob("*.md") if p != root / "docs/roadmap.md")
+        files.extend(docs.rglob("*.md"))
     skills = root / ".agents/skills"
     if skills.is_dir():
         files.extend(p for p in skills.rglob("*") if p.is_file())
