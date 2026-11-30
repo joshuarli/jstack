@@ -5,11 +5,11 @@ This is the single plan for this repository: all current and future work, and th
 ## Status
 
 **State:** active.
-**Campaign:** `junior-derivation` — J1 not started.
-**Integration:** local `main` holds the `init` commit and this roadmap; it is not pushed. `joshuarli/junior` is public and empty, so there is no CI yet.
-**Accepted:** none; J1 is the first slice.
+**Campaign:** `junior-derivation` — J2 accepted; J3 next.
+**Integration:** local `main` holds J1 and J2; it is not pushed. `joshuarli/junior` is public and empty, so there is no CI yet.
+**Accepted:** J1 at `e20b2f2` (contract, checker, sync, pilot); J2 at `c1c0fc7` (53 skills, 29 manual, checker green).
 **Red or parked:** none.
-**Next:** J1, the pilot loop. Its acceptance commands are in **Sequence**.
+**Next:** J3, the 77-row derivation record. Its acceptance commands are in **Sequence**.
 **Resume:** "resume the roadmap".
 
 ## Charter
@@ -247,6 +247,7 @@ The source layout is `dotfiles/base/.agents/skills/<name>/SKILL.md` plus optiona
 | Skill | Edit |
 | --- | --- |
 | `agent-first-cli` | Replace the `design-cli` path with the repository's CLI standards or the rules stated inline. |
+| `architect` | Remove the `orchestrate` link; brief child agents with the same constraints and keep the comparison. |
 | `bench-pyramid` | Point the performance link at `../../../docs/performance.md`. |
 | `benchmark-checklist` | Same performance link. |
 | `blast-radius` | Remove the `orchestrate` link; keep the review link. |
