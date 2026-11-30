@@ -5,11 +5,11 @@ This is the single plan for this repository: all current and future work, and th
 ## Status
 
 **State:** active.
-**Campaign:** `junior-derivation` — J2 accepted; J3 next.
-**Integration:** local `main` holds J1 and J2; it is not pushed. `joshuarli/junior` is public and empty, so there is no CI yet.
-**Accepted:** J1 at `e20b2f2` (contract, checker, sync, pilot); J2 at `c1c0fc7` (53 skills, 29 manual, checker green).
+**Campaign:** `junior-derivation` — J3 accepted; J4 next.
+**Integration:** local `main` holds J1, J2, and J3; it is not pushed. `joshuarli/junior` is public and empty, so there is no CI yet.
+**Accepted:** J1 at `e20b2f2`; J2 at `c1c0fc7` with the sync fix at `5e8fe74`; J3 at `c64c2bb` (README; 77 rows reconcile with usr).
 **Red or parked:** none.
-**Next:** J3, the 77-row derivation record. Its acceptance commands are in **Sequence**.
+**Next:** J4, publish and prove CI. Its acceptance commands are in **Sequence**.
 **Resume:** "resume the roadmap".
 
 ## Charter
