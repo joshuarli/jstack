@@ -1,12 +1,12 @@
 ---
 name: ultrareview
-description: "Use for /ultrareview: a thorough review of one whole repository that refreshes its docs to match the code and files prioritized findings as tickets and RFCs. A router to the other skills, not a restatement of them."
+description: "Use for /ultrareview: a thorough review of one whole repository that refreshes its docs to match the code and files prioritized findings as issues and RFCs. A router to the other skills, not a restatement of them."
 disable-model-invocation: true
 ---
 
 # Ultrareview
 
-One repository in, two deliverables out: docs that match the code, and tickets in `TODO.md` (with RFCs where a design or a decision needs sign-off) for the few things most worth fixing. This skill only routes: load the skill named for each topic and use its tests and proof standard, for review only (report what they find; never run their edit steps). The docs refresh below is the one edit step. You may change only documentation, `TODO.md`, RFCs, and comments removed per `comment-cleanup`.
+One repository in, two deliverables out: docs that match the code, and tickets in the repository's canonical tracker (with RFCs where a design or a decision needs sign-off) for the few things most worth fixing. `junior` and `junior-prod` track planned work in GitHub issues; file, extend, and close them with `gh issue`. This skill only routes: load the skill named for each topic and use its tests and proof standard, for review only (report what they find; never run their edit steps). The docs refresh below is the one edit step. You may change only documentation, RFCs, and the repository's issues, plus comments removed per `comment-cleanup`.
 
 ## Rules
 
@@ -16,15 +16,16 @@ One repository in, two deliverables out: docs that match the code, and tickets i
 - **Big picture only.** A finding must change what the owner does: a correctness, security, data, reliability, delivery, or maintainability risk, or something that slows every future change. No style, naming, formatting, or anything a linter would catch, unless the missing check is the finding. None is a valid result.
 - **No finding without evidence:** a `file:line` you read or a command you ran. Never invent a caller, API, or version.
 - **Follow the repo's instructions.** Read its AGENTS.md first. Run the cheapest existing check once for a baseline and say what it was.
+- **Use the repository's tracker.** `junior` and `junior-prod` track planned work in GitHub issues; file, extend, and close them with `gh issue`. Do not create a `TODO.md` backlog or a competing tracker. A repository that already keeps RFCs under `docs/rfc/` may use one for a design decision; otherwise put the options and recommendation in the issue.
 
 ## Steps
 
-1. **Orient.** Read AGENTS.md, README, manifests, CI config, the open tickets in `TODO.md` and `docs/rfc/`, and recent `git log --stat` for churn. Find entry points, boundaries, how it is tested, built, released, and run, then take the baseline.
+1. **Orient.** Read AGENTS.md, README, manifests, CI config, the open issues, any `docs/rfc/`, and recent `git log --stat` for churn. Find entry points, boundaries, how it is tested, built, released, and run, then take the baseline.
 2. **Review** through the lenses below. On a big repo, give each group of rows to a read-only Junior child agent, told which lens files to read, and ask for candidate findings in the ticket shape. Merge findings that share a root cause and rank them.
 3. **Prove the top.** Before a P1 or P2 stands, prove the fact it depends on with the `blast-radius` ladder. Check any measured claim with `benchmark-checklist`. A finding you cannot prove is marked `unproven` or downgraded.
 4. **Refresh the docs** (below), after the review, so dead code you found is not documented.
 5. **File the findings** (below).
-6. **Check.** `git diff --stat` shows only docs, comments, `TODO.md`, `docs/rfc/`, `docs/roadmap.md`, and deleted legacy campaign docs, and nothing durable in them was lost. Every claim you kept in a doc traces to code that exists. Every finding has a priority, a recommendation, and a `Fix with`.
+6. **Check.** `git diff --stat` shows only docs, comments, `docs/rfc/`, `docs/roadmap.md`, and deleted legacy campaign docs; the only ticket record outside the diff is the issues this run opened or closed, and nothing durable was lost. Every claim you kept in a doc traces to code that exists. Every finding has a priority, a recommendation, and a `Fix with`.
 
 ## Lenses
 
@@ -57,7 +58,7 @@ No skill covers these, so ask directly:
 
 ## Docs refresh
 
-Bring the whole repo's docs up to date with the code, with one writer. Where the code is wrong rather than the doc, that becomes a finding. `TODO.md` and `docs/rfc/` are the only doc files you create. Comments follow `comment-cleanup` in its review mode, and its findings take the area of the code they excuse.
+Bring the whole repo's docs up to date with the code, with one writer. Where the code is wrong rather than the doc, that becomes a finding. `docs/rfc/` is the only doc file you create, and only in a repository that already keeps RFCs; tickets are issues, not files. Comments follow `comment-cleanup` in its review mode, and its findings take the area of the code they excuse.
 
 Check that every relative Markdown link resolves, every documented command exists, and every claim traces to code. Edit docs and comments, never behavior.
 
@@ -67,12 +68,12 @@ Delete a completed RFC the same way. An RFC is done when its accepted design is 
 
 ## Findings
 
-File each finding in `TODO.md`, following the evidence and priority rules below; extend an existing ticket instead of duplicating it. Rate by impact times likelihood, never by effort.
+File each finding in the repository's canonical tracker, following the evidence and priority rules below; `junior` and `junior-prod` use GitHub issues, so create or extend one with `gh issue`. Rate by impact times likelihood, never by effort.
 
-- **Tickets already open** are re-verified, not duplicated: delete one that is fixed, update one that drifted, and keep its ID. A new finding takes the next ID.
-- **A finding that needs a design or an owner's call** gets a draft RFC under `docs/rfc/`, linked from its ticket. Choices only the owner can make, each with options and a recommendation, belong in the RFC's Open questions.
+- **Issues already open** are re-verified, not duplicated: close one that is fixed, update one that drifted, and keep its number. A new finding takes the next number.
+- **A finding that needs a design or an owner's call** gets a draft RFC under `docs/rfc/` when the repository already keeps RFCs, linked from its issue; otherwise put the options and recommendation in the issue. Choices only the owner can make belong in the RFC's Open questions or in the issue.
 - **The reply carries what a ticket cannot:** scope, the baseline check, what was not covered, a 3 to 5 sentence summary naming the one or two themes behind most findings, and 2 to 4 designs or guards a future change should not erode.
 
 **The test:** the owner can hand any finding to its `Fix with` skill tomorrow without more investigation, and a newcomer can follow the docs without meeting a stale command.
 
-**Report:** the docs files changed or removed (including campaign docs rolled up and where their content went) and what was cut; finding counts by priority with the P1 titles and the ticket and RFC IDs filed; checks run and not run; open decisions.
+**Report:** the docs files changed or removed (including campaign docs rolled up and where their content went) and what was cut; finding counts by priority with the P1 titles and the issue numbers and RFC IDs filed; checks run and not run; open decisions.

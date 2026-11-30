@@ -13,7 +13,7 @@ description: Audit a repository and its full Git history for private or real-lif
   - **Keep**: legal attribution in vendored code and license headers (copyright holder names/emails), upstream project credits, public figures used as documented examples.
   - **Keep**: synthetic fixtures (`example.com`, `alice`/`bob`, fake tokens, reserved `.localhost` hosts, package scopes, decorators, `@2x.png`).
   - **Rotate first**: real credentials, cookies, session tokens. A history rewrite does not invalidate them; rotate at the provider before touching history.
-- Read `TODO.md`, `docs/rfc/`, and issue notes first. The owner may already have written the decision and the affected paths; a draft RFC is not authorization, but it is the best map of the exposure.
+- Read the open issues, any `docs/rfc/`, and issue notes first. The owner may already have written the decision and the affected paths; a draft RFC is not authorization, but it is the best map of the exposure.
 
 ## Audit the whole object store, not just HEAD
 

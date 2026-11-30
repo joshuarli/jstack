@@ -15,14 +15,14 @@ Surface what the owner should do next when they are out of ideas. The output is 
 - **Separate decided from undecided.** Work that is designed and approved but not started (an accepted RFC, a specced campaign, a parked milestone) is a legitimate top answer; present it as such, not as a novel thought. An attractive idea that contradicts a recorded decision is wrong, not bold.
 - **Rank, don't enumerate.** Pick a single top recommendation and order the rest. Do not hand back eight peers and let the owner re-decide.
 - **Honest zero.** If the survey turns up nothing worth doing, say so and show what was checked. Filler ideas disguised as ambition are a failure mode, not a service.
-- **No implementation.** Do not file tickets, edit code, or start work. End by offering the next step (`TODO.md` for filing, `ultratriage` for deciding, direct execution) and let the owner pick.
+- **No implementation.** Do not file issues, edit code, or start work. End by offering the next step (a GitHub issue for filing, `ultratriage` for deciding, direct execution) and let the owner pick.
 
 ## Survey
 
 Read the repository instructions first, then walk the cheap signals in order; stop when the picture is clear enough to rank, not when everything is read.
 
 1. **Purpose and constraints.** Instructions, README, and architecture docs: what the project is for, what it refuses to be, and the invariants a good idea must respect.
-2. **The backlog.** Open tickets, RFCs (draft, accepted-but-unimplemented, rejected), and `docs/roadmap.md` (campaigns and **Later**). Note decided-but-unstarted work separately.
+2. **The backlog.** Open issues, RFCs (draft, accepted-but-unimplemented, rejected), and `docs/roadmap.md` (campaigns and **Later**). Note decided-but-unstarted work separately.
 3. **Recent history.** `git log` for the last weeks: finished workstreams suggest natural continuations; stalled ones suggest their blockers; reverted or red work suggests what not to retry.
 4. **Known limits.** "Known gap", "Needs owner", unchecked checklists, documented limitations, stale cross-references, and TODO comments pointing at tickets that no longer exist.
 5. **Health signals the repo already tracks.** Benchmark and budget docs, security tickets, coverage and policy notes, dashboards, and whatever `make` targets measure. A regression or overrun worth fixing tops most features.
@@ -53,4 +53,4 @@ Order by evidence of value weighed against cost and risk. Prefer ideas whose evi
 - **Honorable mentions**: one line each, with their missing evidence or blocker.
 - **Wrong ideas** (when any arose): attractive-sounding candidates the evidence rejects, and why.
 - **Survey coverage**: what was read and what was not, so the shortlist's blind spots are visible.
-- Ask which, if any, to pursue; offer to file it in `TODO.md`, `ultratriage` to decide the broader backlog, or starting the work directly.
+- Ask which, if any, to pursue; offer to file it as a GitHub issue, `ultratriage` to decide the broader backlog, or starting the work directly.

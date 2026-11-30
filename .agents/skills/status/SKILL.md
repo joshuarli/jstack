@@ -22,7 +22,7 @@ Run the checks; never infer health.
 2. `git log --oneline -5`; compare HEAD to the upstream.
 3. `git worktree list --porcelain`. For each non-primary checkout, run `git cherry <base> <head>` to split integrated work from lanes holding unique commits (`+`). Branches fully merged or patch-equivalent need no action; mark unique-work lanes. State which base you used (origin's default branch, or local `master`/`main`).
 4. `git branch --no-merged <base>`, plus `parked/**` branches — note which hold unique commits.
-5. Campaign and roadmap records when present: `docs/roadmap.md` (its **Status** is the canonical handoff), `TODO.md`, `docs/TODO*.md`, and legacy campaign/status files (for example `docs/CAMPAIGN-*.md`, `STATUS.md`, `PLAN.md`, `*-closeout.md`), which you report as unmigrated. `.work/` is disposable scratch, never the canonical handoff or resume record. Read the latest durable result summaries and acceptance matrix needed to explain the material gaps. Record open ticket IDs with their priorities, the roadmap's current milestone, and blockers/deferred items — one line each.
+5. Campaign and roadmap records when present: `docs/roadmap.md` (its **Status** is the canonical handoff), the open issues (`gh issue list`), and legacy campaign/status files (for example `docs/CAMPAIGN-*.md`, `STATUS.md`, `PLAN.md`, `*-closeout.md`), which you report as unmigrated. `.work/` is disposable scratch, never the canonical handoff or resume record. Read the latest durable result summaries and acceptance matrix needed to explain the material gaps. Record open ticket IDs with their priorities, the roadmap's current milestone, and blockers/deferred items — one line each.
 6. Hazards: dirty or unpinned submodules; stale or zero-byte lock files under `.work/` when it exists; live processes or runs referencing the repo (`ps`, read-only) when a campaign may be active; `.work/` size and `df -h /`.
 7. If a claim cannot be established, write `unknown` — never guess.
 
@@ -89,8 +89,8 @@ For multiple repos, append:
 
 - Every line carries its evidence: the command output or the doc path. No evidence, no claim.
 - One screen per repo. Prioritize the outcome and gaps; compress worktree inventory and unrelated backlog detail to make room. Link paths; do not paste logs into the report.
-- A missing roadmap or TODO file means "none found", not "no work".
-- Do not widen scope: no other repositories, no fixes, no cleanup, no merges. Route actionable findings to the matching skill when the owner asks (for example stale-worktree cleanup, `TODO.md` to file tickets, `brainstorm` or `ultrareview` for backlog calls).
+- A missing roadmap or an empty issue list means "none found", not "no work".
+- Do not widen scope: no other repositories, no fixes, no cleanup, no merges. Route actionable findings to the matching skill when the owner asks (for example stale-worktree cleanup, a GitHub issue to file findings, `brainstorm` or `ultrareview` for backlog calls).
 - Never delete, retire, reset, or move anything to produce the report.
 
 **The test:** the owner can tell how close the product is to the stated goal without asking a follow-up; every status line names its evidence, every owner decision sits under "Needs the owner", and nothing was changed to produce the report.

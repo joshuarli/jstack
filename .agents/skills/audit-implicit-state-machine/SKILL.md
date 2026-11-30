@@ -45,7 +45,7 @@ A finding that says "can", "risking", or "if ... leaked" and gives no witness is
 
 Report at most three findings per audit, ranked by severity: reachable defects at trust boundaries first, then reachable defects elsewhere, then guard tax. Each finding must be fixable in one small change that leaves the code compiling. Do not propose a redesign that has to land all at once. List the remaining candidates in one line each, so the next pass can pick them up.
 
-Before you file, check `TODO.md`, the RFCs, and the tests. If a finding overlaps an existing ticket, extend that ticket.
+Before you file, check the open issues, the RFCs, and the tests. If a finding overlaps an existing issue, extend it.
 
 ## Report
 
@@ -56,6 +56,6 @@ Group findings by root cause, not by file. Give each finding:
 - the evidence class, with the trigger sequence or the guard sites;
 - the proposed type, the checks it lets the code delete, and the skill or standard that applies it: the `make-invalid-states-unrepresentable` skill for types, the `lifecycle-concurrency` standard for tasks, timers, and cancellation, the `durable-state` standard for persisted state.
 
-The witness becomes the fix's regression test: an expected-error check that fails if the type is ever loosened again. Rank with the repository's priority definitions. A guard tax alone is P3 at most. File a ticket for every finding that survives, in `TODO.md`, without waiting to be asked.
+The witness becomes the fix's regression test: an expected-error check that fails if the type is ever loosened again. Rank with the repository's priority definitions. A guard tax alone is P3 at most. File an issue for every finding that survives, in the repository's tracker, without waiting to be asked.
 
 **Report:** the scope, the domain models used and their sources, the findings ranked with their witnesses, the deferred candidates, the lifecycles skipped for lack of a model, what you did not read or run, and any tickets filed.

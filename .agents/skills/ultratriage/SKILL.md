@@ -13,12 +13,12 @@ Turn an undecided backlog into work an implementer can take cold. Make the owner
 - **Choose as the delegated owner.** Settle technical choices using the project's purpose, users, contracts, and maintenance cost. Prefer the smallest coherent design that removes the cause. Do not return a menu or leave ordinary engineering decisions for sign-off. Missing credentials, external facts, contractual commitments, and authority cannot be invented.
 - **Docs and tickets only, one repository.** Leave implementation, tests, dependencies, configuration, and CI untouched; use engineering skills for analysis and bounded, safe experiments only. Cover every open RFC and unresolved ticket in the named repo or current checkout; a user-named subset narrows that. This is not a whole-repo audit or a reach into dependencies. A narrower user request still governs.
 - **Preserve authority and settled contracts.** This skill adds no commit or publication authority beyond the active request. Acceptance selects a design, not its implementation. Reaffirm accepted decisions unless evidence or feedback changes a premise; then follow the repo's supersession procedure.
-- **Keep one source of truth.** Follow repo conventions, using the repository's existing ticket or RFC file when it owns them or none exist. Preserve IDs and canonical records. Keep the coverage inventory in working context, not another tracker or permanent done list.
+- **Keep one source of truth.** Follow repo conventions and the repository's existing tracker. `junior` and `junior-prod` use GitHub issues; inventory, decide, and close them with `gh issue`, and do not create a competing `TODO.md` backlog. Preserve IDs and canonical records. Keep the coverage inventory in working context, not another tracker or permanent done list.
 - **Delegate research, own the decisions.** Use a Junior child agent for independent groups when it pays. Lanes stay read-only and return evidence and recommendations. One integrator reconciles shared constraints and writes the records.
 
 ## Steps
 
-1. **Inventory before deciding.** Read the instructions, overview, backlog in `TODO.md`, RFCs in `docs/rfc/`, and linked decisions; identify authoritative sources, revision, and working changes.
+1. **Inventory before deciding.** Read the instructions, overview, the repository's open issues, any RFCs in `docs/rfc/`, and linked decisions; identify authoritative sources, revision, and working changes.
    - Include drafts, accepted-but-unimplemented and orphan RFCs, and blocked and already-actionable tickets.
    - Paginate accessible external trackers the repo uses, separating issues from pull requests.
    - Record every original ID or path, reconcile mirrors, and note inaccessible sources.
@@ -28,7 +28,7 @@ Turn an undecided backlog into work an implementer can take cold. Make the owner
 
 3. **Resolve related decisions together.** Find shared causes, incompatible proposals, and prerequisites. Use [architect](../architect/SKILL.md) for consequential choices between different designs; keep routine decisions short. Choose one approach, explain why its strongest alternative loses, and name contract, migration, compatibility, and failure-handling consequences. Resolve upstream choices first, then revisit every dependent ticket. Clearing a design blocker does not finish dependent implementation.
 
-4. **Record decisions where they belong.** Edit the ticket in `TODO.md` for changes and mark settled removals closed in place. Give each item a concrete decision or reaffirmed recommendation, source evidence (`file:line`, command result, or authoritative link), and next action. Specify intended behavior, affected boundaries, observable acceptance, and prerequisites without leaving "A or B" to the implementer. Keep small decisions in tickets; use RFCs for substantial contracts. Complete a draft's Decision, settle Open questions, and update Status, preserving rationale and alternatives. Describe future behavior as a target until implemented; refresh only related docs.
+4. **Record decisions where they belong.** Edit the issue (or the repository's canonical ticket) for changes and mark settled removals closed in place. Give each item a concrete decision or reaffirmed recommendation, source evidence (`file:line`, command result, or authoritative link), and next action. Specify intended behavior, affected boundaries, observable acceptance, and prerequisites without leaving "A or B" to the implementer. Keep small decisions in tickets; use RFCs for substantial contracts. Complete a draft's Decision, settle Open questions, and update Status, preserving rationale and alternatives. Describe future behavior as a target until implemented; refresh only related docs.
 
    Give each ticket one honest disposition, using the repo's vocabulary:
 
@@ -46,7 +46,7 @@ Turn an undecided backlog into work an implementer can take cold. Make the owner
 
 6. **Close with the report below.** Invite feedback and revise affected decisions and dependents through the repo's normal lifecycle. Offer to work the queue for implementation; offering does not invoke it, and a triage-only request stops here. If both phases were already requested, report the decision checkpoint and continue without asking again.
 
-   For the handoff, load that skill and pass decisions, acceptance, prerequisite order, eligible work, and blockers. It consumes `TODO.md`; for another tracker, resolve how execution will read and close canonical tickets first. Do not silently create a competing backlog. Keep its branch, per-ticket commit, verification, and publication rules.
+   For the handoff, load that skill and pass decisions, acceptance, prerequisite order, eligible work, and blockers. It consumes the repository's canonical tracker; for `junior` and `junior-prod`, that is GitHub issues. Resolve how execution will read and close canonical tickets first, and do not silently create a competing backlog. Keep its branch, per-ticket commit, verification, and publication rules.
 
 **The test:** every inventoried RFC and ticket has an evidence-backed disposition, every runnable ticket has one implementable recommendation, and no design acceptance is mistaken for a completed fix.
 

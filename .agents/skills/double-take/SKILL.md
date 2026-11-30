@@ -29,7 +29,7 @@ Runs only after a yes.
 - **Repeat steps 2 to 7 across the repo, by shape and not by name:** the old form's vocabulary, its aliases and misspellings, and the structure around it, with `rg` or `fd`. Do not reread the repo. Say which directories you did not search. When hits span many layers, fan the search out to read-only child agents.
 - **Classify every hit:** applies as is, applies with a judgment call, or looks alike and does not apply. Keep the last group with its reason.
 - **Apply only the mechanical ones:** the transformation applies unchanged, with no contract change and no new decision. When one script or codemod covers every site, write and run it directly. Report judgment calls with a recommendation and wait.
-- **Do not grow the change.** A candidate that needs a new design, a new dependency, or a contract change is a finding, not an edit. File it in `TODO.md` if the owner asks.
+- **Do not grow the change.** A candidate that needs a new design, a new dependency, or a contract change is a finding, not an edit. File it as an issue if the owner asks.
 
 An empty result is valid. Say which searches came up empty so the owner can trust it.
 

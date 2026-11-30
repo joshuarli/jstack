@@ -38,7 +38,7 @@ keep    root-cause
 adapt   rust-cli-lexopt
 keep    rust-hash
 keep    rust-tui-handroll
-keep    scrub
+adapt   scrub
 keep    self-contained-prompt
 adapt   simplify
 adapt   single-source-of-truth

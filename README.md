@@ -77,41 +77,42 @@ The source has 77 skill directories: this repository ships 53 and drops 24. 29 o
 | `vacation` | Worktree housekeeping and lane state. |
 | `webmcp` | bctl browser sessions. |
 
-### Adapted (27)
+### Adapted (28)
 
 | Skill | Change |
 | --- | --- |
 | `agent-first-cli` | Replaced the design-cli home-path pointer with inline rules. |
 | `architect` | Removed the orchestrate link; child agents are briefed directly. |
-| `audit-implicit-state-machine` | Replaced todo-CLI references with TODO.md. |
+| `audit-implicit-state-machine` | Replaced todo-CLI references with GitHub issues. |
 | `bench-pyramid` | Pointed the performance link at docs/performance.md. |
 | `benchmark-checklist` | Pointed the performance link at docs/performance.md. |
 | `blast-radius` | Removed the orchestrate link. |
-| `brainstorm` | Replaced todo-skill offers with TODO.md. |
+| `brainstorm` | Replaced todo-skill offers with GitHub issues. |
 | `bug-report` | Removed the fleet fork and home-path posting policy. |
 | `campaign-plan` | Replaced the orchestrate pointer; DECISIONS.md is conditional. |
 | `campaign-preflight` | Replaced orchestrate and audit-jstack references with local rules. |
-| `comment-cleanup` | Removed docs-refresh, todo, and mdtool references. |
+| `comment-cleanup` | Removed docs-refresh and mdtool references; a deferred task becomes an issue. |
 | `do` | Replaced orchestrate, sleep, and standards-gate references. |
-| `double-take` | Removed orchestrate and todo references. |
+| `double-take` | Removed orchestrate references; findings become issues. |
 | `green` | Removed the sleep link; unattended work lives in AGENTS.md. |
 | `make-it-fast` | Removed experiment/rustybench pointers; fixed the performance link. |
 | `optimize-ci` | Removed the fleet-ranking, `repomod`, and owned-tool sections; the advice is single-repository and `gh`-based. |
 | `refactor-web-ui` | Replaced the browser CLI command and private UI package. |
 | `review` | Removed orchestrate and standards-gate references. |
+| `scrub` | Replaced TODO.md and RFC reads with the repository's issues and RFCs. |
 | `rust-cli-lexopt` | Replaced the design-cli home-path standard with inline rules. |
 | `simplify` | Pointed the performance link at docs/performance.md. |
 | `single-source-of-truth` | Removed the mdtool branch. |
-| `status` | Replaced the home-repos lookup with sibling checkouts. |
+| `status` | Replaced the home-repos lookup with sibling checkouts; reads the open issues. |
 | `test-pyramid` | Fixed both performance links to docs/performance.md. |
-| `ultrareview` | Replaced audit-jstack, docs-refresh, standards, and orchestrate references. |
-| `ultratriage` | Replaced todo, orchestrate, and burn-down references with TODO.md. |
+| `ultrareview` | Replaced audit-jstack, docs-refresh, standards, and orchestrate references; findings are GitHub issues. |
+| `ultratriage` | Replaced todo, orchestrate, and burn-down references with GitHub issues. |
 | `upgrade` | Removed the standards-file parenthetical. |
-| `yea` | Replaced the todo-skill reference with TODO.md. |
+| `yea` | Replaced the todo-skill reference with GitHub issues. |
 
-### Kept (26)
+### Kept (25)
 
-Unchanged beyond frontmatter normalization: `api-surface-and-module-boundaries`, `audit-metrics`, `be-ambitious`, `create-verification-skill`, `dead-code-archaeology`, `deduplicate`, `delete`, `eli5`, `git-history-trim`, `hurry-up`, `in-your-own-words`, `isolate-effects`, `jank-audit`, `make-code-search-a-reliable-navigation-boundary`, `make-invalid-states-unrepresentable`, `refactor-benchmarks`, `reference-parity`, `root-cause`, `rust-hash`, `rust-tui-handroll`, `scrub`, `self-contained-prompt`, `technical-writing`, `test-audit`, `typing-audit`, `unslop`.
+Unchanged beyond frontmatter normalization: `api-surface-and-module-boundaries`, `audit-metrics`, `be-ambitious`, `create-verification-skill`, `dead-code-archaeology`, `deduplicate`, `delete`, `eli5`, `git-history-trim`, `hurry-up`, `in-your-own-words`, `isolate-effects`, `jank-audit`, `make-code-search-a-reliable-navigation-boundary`, `make-invalid-states-unrepresentable`, `refactor-benchmarks`, `reference-parity`, `root-cause`, `rust-hash`, `rust-tui-handroll`, `self-contained-prompt`, `technical-writing`, `test-audit`, `typing-audit`, `unslop`.
 
 ### Standards
 
@@ -166,6 +167,7 @@ The rule for a new CLI: it must be read-only or write only its own record, use t
 - **No `SKILLS.md`.** The `AGENTS.md` index and this section replace the source guide.
 - **Standards.** `usr`'s coding standards are mirrored as a portable subset under `.agents/standards/`, with the CLI under `scripts/standards`. The target repository's own instructions win, so the fleet-specific stack standards are dropped and the TypeScript and GitHub Actions standards are adapted to Junior. The completion gate is one `select --base` run per changed repository, from the repository itself or from a sibling checkout.
 - **CLI allowlist.** `scripts/clis.list` names every shipped executable; `scripts/check` fails on an unlisted one, and rejects `todo` even if listed. `todo` stays out because junior and junior-prod track planned work in GitHub issues, and its workspace lookup assumes a home directory the sandbox does not have. A new CLI needs the rule above and a recorded reason.
+- **Tracker.** `junior` and `junior-prod` track planned work in GitHub issues. The review and triage skills file, extend, and close issues with `gh issue`; they do not create a `TODO.md` backlog. RFCs live under `docs/rfc/` only in a repository that already keeps them; otherwise the issue carries the options and decision.
 - **No new skills.** Every shipped procedure comes from `usr`. A new skill enters only through `campaign-plan` and preflight.
 - **Checker scope.** The forbidden-token rule covers the repository's instruction and maintenance surface: `AGENTS.md`, `UPSTREAM`, `docs/**`, the skills, the standards, both sync lists, `clis.list`, and workflows. The README is excluded because it must name the dropped harnesses; `scripts/check` is excluded because it contains the patterns.
 - **Publishing.** The repository is public, and `usr` is read-only.
@@ -185,4 +187,4 @@ sh scripts/sync-from-usr --dry-run /path/to/usr
 
 `scripts/standards` reads the Git state of the current directory and defaults `--dir` to this repository. Run it from `repos/junior` or `repos/junior-prod` as `../jstack/scripts/standards select --base BASE`; the selected standards apply to the target repository, whose own instructions still win.
 
-`scripts/check` prints one line per rule and `check: ok`, or `fail <rule> <file>:<line>` per failure and exits 1. It also runs the standards validator, so a broken standard fails the same gate, and fails on an executable in `scripts/` that `clis.list` does not name. CI runs `scripts/check` on push and pull request. The sync dry run should report 26 unchanged, 27 skipped, 2 standards unchanged, 9 standards skipped, and no updates. The standards tests create throwaway Git repositories under `.work/tmp/`.
+`scripts/check` prints one line per rule and `check: ok`, or `fail <rule> <file>:<line>` per failure and exits 1. It also runs the standards validator, so a broken standard fails the same gate, and fails on an executable in `scripts/` that `clis.list` does not name. CI runs `scripts/check` on push and pull request. The sync dry run should report 25 unchanged, 28 skipped, 2 standards unchanged, 9 standards skipped, and no updates. The standards tests create throwaway Git repositories under `.work/tmp/`.
