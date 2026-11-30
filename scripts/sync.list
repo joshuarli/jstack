@@ -35,9 +35,6 @@ adapt   refactor-web-ui
 keep    reference-parity
 adapt   review
 keep    root-cause
-adapt   rust-cli-lexopt
-keep    rust-hash
-keep    rust-tui-handroll
 adapt   scrub
 keep    self-contained-prompt
 adapt   simplify

@@ -42,13 +42,13 @@ It also checks provenance: a dirty source checkout fails, a HEAD that differs fr
 
 ## Budget
 
-The platform cuts the loaded text at 32 KiB. `scripts/check` enforces tighter limits: `AGENTS.md` at most 8192 bytes, the parsed descriptions of listed skills at most 20480, and their sum at most 28672. The checker currently reports `AGENTS.md` 8032 bytes, listed descriptions 6069 bytes, and 14101 bytes total.
+The platform cuts the loaded text at 32 KiB. `scripts/check` enforces tighter limits: `AGENTS.md` at most 8192 bytes, the parsed descriptions of listed skills at most 20480, and their sum at most 28672. The checker currently reports `AGENTS.md` 7894 bytes, listed descriptions 6069 bytes, and 13963 bytes total.
 
 ## Classification
 
-The source has 77 skill directories: this repository ships 53 and drops 24. 29 of the shipped skills are manual-only. `kept` means the body is unchanged after frontmatter normalization; `adapted` means the body changed for the sandbox; `dropped` means the skill is not shipped.
+The source has 77 skill directories: this repository ships 50 and drops 27. 26 of the shipped skills are manual-only. `kept` means the body is unchanged after frontmatter normalization; `adapted` means the body changed for the sandbox; `dropped` means the skill is not shipped.
 
-### Dropped (24)
+### Dropped (27)
 
 | Skill | Reason |
 | --- | --- |
@@ -68,6 +68,9 @@ The source has 77 skill directories: this repository ships 53 and drops 24. 29 o
 | `pi-update` | Pi release and SDK pin. |
 | `refactor-dashboard-ui` | Private UI package and a local stats checkout. |
 | `resume-session` | Local agent session stores. |
+| `rust-cli-lexopt` | No Rust in the target repositories. |
+| `rust-hash` | No Rust in the target repositories. |
+| `rust-tui-handroll` | No Rust in the target repositories. |
 | `session-handoff` | Local agent session stores. |
 | `sleep` | Harness scheduling and unattended-mode wrapper. |
 | `standardize` | Home-directory procedure; the CLI and the completion gate in `AGENTS.md` carry the rules. |
@@ -77,7 +80,7 @@ The source has 77 skill directories: this repository ships 53 and drops 24. 29 o
 | `vacation` | Worktree housekeeping and lane state. |
 | `webmcp` | bctl browser sessions. |
 
-### Adapted (28)
+### Adapted (27)
 
 | Skill | Change |
 | --- | --- |
@@ -100,7 +103,6 @@ The source has 77 skill directories: this repository ships 53 and drops 24. 29 o
 | `refactor-web-ui` | Replaced the browser CLI command and private UI package. |
 | `review` | Removed orchestrate and standards-gate references. |
 | `scrub` | Replaced TODO.md and RFC reads with the repository's issues and RFCs. |
-| `rust-cli-lexopt` | Replaced the design-cli home-path standard with inline rules. |
 | `simplify` | Pointed the performance link at docs/performance.md. |
 | `single-source-of-truth` | Removed the mdtool branch. |
 | `status` | Replaced the home-repos lookup with sibling checkouts; reads the open issues. |
@@ -110,9 +112,9 @@ The source has 77 skill directories: this repository ships 53 and drops 24. 29 o
 | `upgrade` | Removed the standards-file parenthetical. |
 | `yea` | Replaced the todo-skill reference with GitHub issues. |
 
-### Kept (25)
+### Kept (23)
 
-Unchanged beyond frontmatter normalization: `api-surface-and-module-boundaries`, `audit-metrics`, `be-ambitious`, `create-verification-skill`, `dead-code-archaeology`, `deduplicate`, `delete`, `eli5`, `git-history-trim`, `hurry-up`, `in-your-own-words`, `isolate-effects`, `jank-audit`, `make-code-search-a-reliable-navigation-boundary`, `make-invalid-states-unrepresentable`, `refactor-benchmarks`, `reference-parity`, `root-cause`, `rust-hash`, `rust-tui-handroll`, `self-contained-prompt`, `technical-writing`, `test-audit`, `typing-audit`, `unslop`.
+Unchanged beyond frontmatter normalization: `api-surface-and-module-boundaries`, `audit-metrics`, `be-ambitious`, `create-verification-skill`, `dead-code-archaeology`, `deduplicate`, `delete`, `eli5`, `git-history-trim`, `hurry-up`, `in-your-own-words`, `isolate-effects`, `jank-audit`, `make-code-search-a-reliable-navigation-boundary`, `make-invalid-states-unrepresentable`, `refactor-benchmarks`, `reference-parity`, `root-cause`, `self-contained-prompt`, `technical-writing`, `test-audit`, `typing-audit`, `unslop`.
 
 ### Standards
 
@@ -187,4 +189,4 @@ sh scripts/sync-from-usr --dry-run /path/to/usr
 
 `scripts/standards` reads the Git state of the current directory and defaults `--dir` to this repository. Run it from `repos/junior` or `repos/junior-prod` as `../jstack/scripts/standards select --base BASE`; the selected standards apply to the target repository, whose own instructions still win.
 
-`scripts/check` prints one line per rule and `check: ok`, or `fail <rule> <file>:<line>` per failure and exits 1. It also runs the standards validator, so a broken standard fails the same gate, and fails on an executable in `scripts/` that `clis.list` does not name. CI runs `scripts/check` on push and pull request. The sync dry run should report 25 unchanged, 28 skipped, 2 standards unchanged, 9 standards skipped, and no updates. The standards tests create throwaway Git repositories under `.work/tmp/`.
+`scripts/check` prints one line per rule and `check: ok`, or `fail <rule> <file>:<line>` per failure and exits 1. It also runs the standards validator, so a broken standard fails the same gate, and fails on an executable in `scripts/` that `clis.list` does not name. CI runs `scripts/check` on push and pull request. The sync dry run should report 23 unchanged, 27 skipped, 2 standards unchanged, 9 standards skipped, and no updates. The standards tests create throwaway Git repositories under `.work/tmp/`.

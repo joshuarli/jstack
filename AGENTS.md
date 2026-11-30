@@ -25,9 +25,6 @@ Most skills are listed to the model and may be chosen from an ordinary request. 
 - `jank-audit`: find user-facing rough edges.
 - `make-code-search-a-reliable-navigation-boundary`: make code findable.
 - `refactor-web-ui`: redesign through browser screenshots.
-- `rust-cli-lexopt`: one declarative lexopt schema.
-- `rust-hash`: chosen hashbrown hasher.
-- `rust-tui-handroll`: hand-rolled TUI layer.
 - `self-contained-prompt`: a prompt with no missing context.
 - `simplify`: fewer concepts, same behavior.
 - `status`: outcomes, gaps, roadmap, next steps.
