@@ -2409,7 +2409,7 @@ class MdtoolTests(unittest.TestCase):
     def test_missing_tracked_file_is_a_note(self):
         with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as td:
             root=Path(td); (root/"gone.md").write_text("# gone")
-            git(root,["init","-q"]); git(root,["add","gone.md"]); git(root,["commit","-qm","tracked"])
+            git(root,["init","-q"]); git(root,["add","gone.md"]); git(root,["-c","user.name=Test","-c","user.email=t@example.com","commit","-qm","tracked"])
             (root/"gone.md").unlink()
             out,err=io.StringIO(),io.StringIO()
             with contextlib.redirect_stdout(out),contextlib.redirect_stderr(err): rc=main(["links","--root",str(root)])
