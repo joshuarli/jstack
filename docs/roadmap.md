@@ -4,12 +4,13 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
-**State:** active.
-**Campaign:** `junior-derivation` — J3 accepted; J4 next.
-**Integration:** local `main` holds J1, J2, and J3; it is not pushed. `joshuarli/junior` is public and empty, so there is no CI yet.
-**Accepted:** J1 at `e20b2f2`; J2 at `c1c0fc7` with the sync fix at `5e8fe74`; J3 at `c64c2bb` (README; 77 rows reconcile with usr).
+**State:** idle.
+**Campaign:** `junior-derivation` — J1 through J5 accepted; closed.
+**Integration:** `main` is pushed. The last content revision `9550c9b` is green, and this Status commit's run is green.
+**Accepted:** J1 at `e20b2f2`; J2 at `c1c0fc7` with the sync fix at `5e8fe74`; J3 at `c64c2bb`; J4 at `6ea1d7a` (public, CI green); J5 at `9550c9b` (review fixes).
 **Red or parked:** none.
-**Next:** J4, publish and prove CI. Its acceptance commands are in **Sequence**.
+**Next:** none. Later work is in **Later**.
+**Resume:** "resume the roadmap" only if a **Later** item is started.
 **Resume:** "resume the roadmap".
 
 ## Charter
@@ -149,7 +150,7 @@ The worktree is clean apart from ignored `.work/`, the run is `success`, and **S
 
 Create `joshuarli/junior`: a public, self-contained instruction-and-skill repository for Junior's `$jstack` mode, derived from `joshuarli/usr` at a recorded SHA, with a byte-budgeted `AGENTS.md`, sandbox-safe skills, a checker, a one-way sync script, a derivation record, and green CI.
 
-State: `ready`; J1 is next and nothing has started. The draft `plan.md` is merged into this section and deleted; this file is the only plan.
+State: `closed`; J1 through J5 accepted. The draft `plan.md` is merged into this section and deleted; this file is the only plan.
 
 ### Decisions
 
