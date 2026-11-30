@@ -349,8 +349,24 @@ def whole(path: str, text: str | None) -> Changed:
 
 def changed_names(status: str) -> tuple[list[str], list[int]]:
     fields = nul_list(status)
-    names = fields[1::2]
-    return names, [2 if kind == "T" else 1 for kind in fields[0::2]]
+    names: list[str] = []
+    patches: list[int] = []
+    index = 0
+    while index < len(fields):
+        kind = fields[index]
+        if kind.startswith(("R", "C")):
+            if index + 2 >= len(fields):
+                raise Failure(f"git diff name-status is truncated at {kind!r}")
+            names.append(fields[index + 2])
+            patches.append(1)
+            index += 3
+        else:
+            if index + 1 >= len(fields):
+                raise Failure(f"git diff name-status is truncated at {kind!r}")
+            names.append(fields[index + 1])
+            patches.append(2 if kind == "T" else 1)
+            index += 2
+    return names, patches
 
 
 def added_lines(diff: str, names: Sequence[str], patches: Sequence[int]) -> list[tuple[str, ...]]:
@@ -382,7 +398,7 @@ def repo_root() -> Path:
 
 
 def from_diff(root: Path, base: str) -> list[Changed]:
-    options = ("--no-renames", "--diff-filter=d", "--no-ext-diff", "--no-textconv", base, "--")
+    options = ("--find-renames", "--diff-filter=d", "--no-ext-diff", "--no-textconv", base, "--")
     names, patches = changed_names(git(root, "diff", "--name-status", "-z", *options))
     added = added_lines(git(root, "diff", "-U0", "--no-color", *options), names, patches)
     changed = [Changed(name, first_line(read_text(root / name)), lines) for name, lines in zip(names, added)]

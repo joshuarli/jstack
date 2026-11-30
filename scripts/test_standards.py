@@ -122,6 +122,22 @@ class SelectTests(unittest.TestCase):
     def test_explicit_file_selects_whole_content(self):
         self.assertEqual({"typescript"}, self.select("src/app.ts"))
 
+    def test_pure_rename_selects_path_only(self):
+        self.repo.write("lib/old.py", "import subprocess\n\ndef run(cmd):\n    subprocess.run(cmd, shell=True)\n")
+        self.repo.commit()
+        self.repo.git("mv", "lib/old.py", "lib/new.py")
+        selected = self.select("--base", "HEAD")
+        self.assertIn("python", selected)
+        self.assertNotIn("security", selected)
+        self.assertNotIn("lifecycle-concurrency", selected)
+
+    def test_rename_with_added_content_selects_content(self):
+        self.repo.write("lib/old.py", "def run(cmd):\n    return cmd\n")
+        self.repo.commit()
+        self.repo.git("mv", "lib/old.py", "lib/new.py")
+        self.repo.write("lib/new.py", "def run(cmd):\n    return cmd\n\nsubprocess.run(cmd, shell=True)\n")
+        self.assertIn("security", self.select("--base", "HEAD"))
+
 
 class CheckTests(unittest.TestCase):
     def setUp(self):
