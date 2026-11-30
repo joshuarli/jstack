@@ -96,7 +96,7 @@ The source has 77 skill directories: this repository ships 53 and drops 24. 29 o
 | `double-take` | Removed orchestrate and todo references. |
 | `green` | Removed the sleep link; unattended work lives in AGENTS.md. |
 | `make-it-fast` | Removed experiment/rustybench pointers; fixed the performance link. |
-| `optimize-ci` | Removed the fleet-learning paragraph. |
+| `optimize-ci` | Removed the fleet-ranking, `repomod`, and owned-tool sections; the advice is single-repository and `gh`-based. |
 | `refactor-web-ui` | Replaced the browser CLI command and private UI package. |
 | `review` | Removed orchestrate and standards-gate references. |
 | `rust-cli-lexopt` | Replaced the design-cli home-path standard with inline rules. |
