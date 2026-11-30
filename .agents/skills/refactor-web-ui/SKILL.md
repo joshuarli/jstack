@@ -49,7 +49,7 @@ Every designed UI ships `make preview`: the whole UI served locally on one canon
 
 ## Visual loop
 
-1. **Baseline.** Run `make preview`; capture before screenshots and record functional failures separately. Read `agent-browser skills get core` before driving it. Before restructuring, move browser-gate probes off class names, inline styles, and hard-coded colors onto test ids, ARIA state, and computed values.
+1. **Baseline.** Run `make preview`; capture before screenshots and record functional failures separately. Read Junior's `agent-browser` skill before driving it. Before restructuring, move browser-gate probes off class names, inline styles, and hard-coded colors onto test ids, ARIA state, and computed values.
 2. **Build.** Implement in small slices with real content and state transitions, checking the browser after each. Delete superseded CSS and markup instead of stacking overrides.
 3. **Independent critique.** Give rendered screenshots, the thesis, and the scenario to a screenshot-capable reviewer in a context that has not seen the builder's rationale. Require observed location, severity, and a concrete fix. Without such a critic, inspect the images yourself and say the review was not independent.
 4. **Repair by cause.** Fix hierarchy, layout ownership, flow, and information structure before microstyling; rerun the affected journey.
