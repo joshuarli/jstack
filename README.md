@@ -1,8 +1,8 @@
-# junior
+# jstack
 
 Joshua Li's jstack mode for [Junior](https://sentry.io/), Sentry's Slack agent.
 
-When Joshua invokes `$jstack`, Junior switches its Linux sandbox into a Workspace that checks out this repository at `repos/junior`. Every turn then includes the root `AGENTS.md` and the names and descriptions of the listed skills. This repository is the distilled, sandbox-safe subset of `joshuarli/usr`: instructions and engineering-method skills, with the harness, host, and fleet-specific material removed.
+When Joshua invokes `$jstack`, Junior switches its Linux sandbox into a Workspace that checks out this repository at `repos/jstack`. Every turn then includes the root `AGENTS.md` and the names and descriptions of the listed skills. This repository is the distilled, sandbox-safe subset of `joshuarli/usr`: instructions and engineering-method skills, with the harness, host, and fleet-specific material removed.
 
 It is a personal configuration, not a distributable library. There is no license file.
 

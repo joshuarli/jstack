@@ -1,6 +1,6 @@
 # Junior jstack mode
 
-This repository is Joshua Li's jstack mode for Junior, Sentry's Slack agent. Junior checks it out at `repos/junior` and reads this file as repository instructions. It sets working method, not persona or tone, and it does not change Junior's own rules or tool permissions. The campaign plan and handoff live in [docs/roadmap.md](docs/roadmap.md).
+This repository is Joshua Li's jstack mode for Junior, Sentry's Slack agent. Junior checks it out at `repos/jstack` and reads this file as repository instructions. It sets working method, not persona or tone, and it does not change Junior's own rules or tool permissions. The campaign plan and handoff live in [docs/roadmap.md](docs/roadmap.md).
 
 ## Skills
 

@@ -5,7 +5,7 @@ This is the single plan for this repository: all current and future work, and th
 ## Status
 
 **State:** idle.
-**Campaign:** `junior-derivation` — J1 through J5 accepted; closed.
+**Campaign:** `jstack-derivation` — J1 through J5 accepted; closed.
 **Integration:** `main` is pushed. The last content revision `9550c9b` is green, and this Status commit's run is green.
 **Accepted:** J1 at `e20b2f2`; J2 at `c1c0fc7` with the sync fix at `5e8fe74`; J3 at `c64c2bb`; J4 at `6ea1d7a` (public, CI green); J5 at `9550c9b` (review fixes).
 **Red or parked:** none.
@@ -18,7 +18,7 @@ This is the single plan for this repository: all current and future work, and th
 - Decide and keep going. Record a decision only when a later slice depends on it; the README records classification decisions because the owner asked for them there.
 - Within the owner's grant, proceed without waiting for approval. A plan does not provide missing permission. Park an item that needs authority outside the grant.
 - Hard stops are few, and each parks the item: an irreversible or outside-the-repo action, a boundary this roadmap forbids, or a loop that cannot check anything.
-- **Departure for this campaign:** J4 and J5 push `main` to `joshuarli/junior` because a public repo with green CI is the owner's stated done condition. No other push is allowed, and a force-push never is.
+- **Departure for this campaign:** J4 and J5 push `main` to `joshuarli/jstack` because a public repo with green CI is the owner's stated done condition. No other push is allowed, and a force-push never is.
 - Fix an egregious problem met on the way, in its own commit, to a number: a `scripts/check` run over 60 seconds, a broken link, an invalid name or description, a budget overrun, or a forbidden token. Record anything smaller and leave it.
 - Parity before optimization. This campaign has no optimization phase.
 - Parallel lanes only for the disjoint sets named in **Sequence**. No two items are disjoint, so run them serially in the main checkout; do not create a worktree.
@@ -121,7 +121,7 @@ Set `USR` to the same checkout used for sync. J3 is green when the checker passe
 **Acceptance:**
 
 ```sh
-gh repo view joshuarli/junior --json visibility,defaultBranchRef --jq '[.visibility, .defaultBranchRef.name]'
+gh repo view joshuarli/jstack --json visibility,defaultBranchRef --jq '[.visibility, .defaultBranchRef.name]'
 gh run list --branch main --limit 1 --json status,conclusion,headSha
 python3 scripts/check
 ```
@@ -144,11 +144,11 @@ gh run list --branch main --limit 1 --json conclusion
 
 The worktree is clean apart from ignored `.work/`, the run is `success`, and **Status** says `idle`.
 
-## Campaign: junior-derivation
+## Campaign: jstack-derivation
 
 ### Goal and state
 
-Create `joshuarli/junior`: a public, self-contained instruction-and-skill repository for Junior's `$jstack` mode, derived from `joshuarli/usr` at a recorded SHA, with a byte-budgeted `AGENTS.md`, sandbox-safe skills, a checker, a one-way sync script, a derivation record, and green CI.
+Create `joshuarli/jstack`: a public, self-contained instruction-and-skill repository for Junior's `$jstack` mode, derived from `joshuarli/usr` at a recorded SHA, with a byte-budgeted `AGENTS.md`, sandbox-safe skills, a checker, a one-way sync script, a derivation record, and green CI.
 
 State: `closed`; J1 through J5 accepted. The draft `plan.md` is merged into this section and deleted; this file is the only plan.
 
@@ -157,7 +157,7 @@ State: `closed`; J1 through J5 accepted. The draft `plan.md` is merged into this
 **Owner (2026-11-30):**
 
 - **O1.** Build the repo from public `joshuarli/usr` and never modify `usr`. The source SHA is part of the record.
-- **O2.** Publish `joshuarli/junior` publicly and leave `main` green. The repository now exists and is empty; the draft's "create" step is already satisfied, so J4 pushes instead.
+- **O2.** Publish `joshuarli/jstack` publicly and leave `main` green. The repository now exists and is empty; the draft's "create" step is already satisfied, so J4 pushes instead.
 - **O3.** Treat the six Junior facts in the draft as constraints: the 32 KiB budget, the two hiding markers, file-read routing, no persona or tool-policy overrides, the sandbox inventory, and the two name clashes.
 - **O4.** Record classification decisions in the README and report the URL, source SHA, counts, measured budget, and judgment calls.
 
@@ -179,7 +179,7 @@ State: `closed`; J1 through J5 accepted. The draft `plan.md` is merged into this
   A description is the YAML scalar value: strip single or double quotes, decode double-quoted escapes, and reject a block scalar. The instruction surface is `AGENTS.md`, `UPSTREAM`, `docs/**/*.md` except `docs/roadmap.md`, `.agents/skills/**`, `scripts/sync.list`, and `.github/workflows/*.yml`. `README.md`, `docs/roadmap.md`, and `scripts/check` are excluded because they must be able to name the dropped harnesses and because the checker contains its own patterns. This scopes O3's "any tracked file" to the files Junior may act on; the alternative is a README that cannot explain a drop. Reverse it only if the owner wants a repo-wide zero-mention policy and accepts a README that cannot name the dropped harnesses.
 - **P5. Sync contract.** `scripts/sync-from-usr` is a POSIX `sh` script. `scripts/sync.list` is whitespace-separated `keep|adapt` and skill name, with `#` comments. `scripts/sync-from-usr [--dry-run] [--force] [--allow-newer] PATH` requires `PATH/dotfiles/base/.agents/skills`, reads the list, and for each entry copies the skill through a temporary directory under `.work/tmp/`, stripping the `metadata` block and every `agents/` file that is not the policy-only `openai.yaml`, then prints `add`, `update`, `unchanged`, or `skip adapted` plus a final count. It exits 2 instead of stripping a `metadata` block that holds any key outside `opencode/`. It never touches `AGENTS.md`, `docs/`, `scripts/`, or the README. Without `--force` it never writes an `adapt` entry. It compares `git -C PATH rev-parse HEAD` with `UPSTREAM`, exits 2 on a dirty source checkout, and exits 2 without `--allow-newer` when the SHA differs. It reports a directory under `.agents/skills/` that is not in the list and exits 2. No network, no Python package outside the standard library.
 - **P6. README.** Sections: what jstack is; layout; derivation from `UPSTREAM`; keeping in sync; the budget and what the checker enforces; the 77-row classification table sorted by source name; and the decisions a reviewer should check. The table's mode is `kept`, `adapted`, or `dropped`, with one reason. State the 29 manual-only count and link the `AGENTS.md` index. Record: the classification rule and tie-break; that kept bodies are copied and all frontmatter is normalized; that the 24 drops are harness, host, service, or CLI-bound; that `SKILLS.md` is not shipped because the `AGENTS.md` index and this table replace it; that no standards mirror, `design-cli` document, or campaign reference is shipped, and the affected skills state the rule they need inline; that no license is added because this is a personal configuration and nothing in the draft asks for one; and that the checker does not scan the README, this roadmap, or itself.
-- **P7. Publishing.** Push `main` only to `joshuarli/junior`, never force, never to `usr`. Set only the repository description; do not change visibility, add collaborators, create releases, or touch other settings. The first workflow run is the proof; local `scripts/check` is the fallback only if Actions is unavailable, and that is a parked item, not done.
+- **P7. Publishing.** Push `main` only to `joshuarli/jstack`, never force, never to `usr`. Set only the repository description; do not change visibility, add collaborators, create releases, or touch other settings. The first workflow run is the proof; local `scripts/check` is the fallback only if Actions is unavailable, and that is a parked item, not done.
 - **P8. Docs.** Ship `docs/performance.md`, adapted from `usr`'s performance guidance with the quiet-host probe made conditional and the host-specific tool names removed. Do not ship `usr`'s instruction files, `SKILLS.md`, the `design-cli` standard, or `orchestrate`'s campaign reference. Adapt the skills that pointed at them by **P1**.
 - **P9. Pinned action.** Resolve `actions/checkout` `v4` at build time with `gh api repos/actions/checkout/git/ref/tags/v4 --jq .object.sha`; the current value is `11d5960a326750d5838078e36cf38b85af677262`. The workflow has `permissions: contents: read`, runs on `push` and `pull_request`, and runs `python3 scripts/check`.
 - **P10. Provenance.** `UPSTREAM` has two lines: `https://github.com/joshuarli/usr` and the 40-hex SHA. The recorded baseline is `4a98f5c748d66be30b146f3d2dcc4cfcf86c8ba9`. Use that tree: if the working checkout has moved, make a read-only clone under `.work/tmp/usr` and check out the recorded SHA. A newer source is a re-derivation, not a sync: with `--allow-newer`, update `UPSTREAM`, the README table, and the counts in the same commit. Never modify the source checkout.
@@ -197,7 +197,7 @@ State: `closed`; J1 through J5 accepted. The draft `plan.md` is merged into this
 
 - Source: `joshuarli/usr` at `4a98f5c748d66be30b146f3d2dcc4cfcf86c8ba9`, clean working tree, public.
 - Source inventory: 77 skill directories. 45 `agents/openai.yaml` files: 44 policy-only, 1 interface-only on the dropped `agent-desktop`. 24 drops; 53 kept or adapted; 29 of those manual-only and 24 listed.
-- Target: `joshuarli/junior` is public, empty, and has no default branch. Local `main` has `008114a init` plus this roadmap; `origin` is configured and `gh` is authenticated with `repo` and `workflow` scopes.
+- Target: `joshuarli/jstack` is public, empty, and has no default branch. Local `main` has `008114a init` plus this roadmap; `origin` is configured and `gh` is authenticated with `repo` and `workflow` scopes.
 - Known red: none. `scripts/check` does not exist yet, so there is no pre-existing failure to mistake for a regression.
 - Budget: pilot `AGENTS.md` 7220 bytes; post-drop listed descriptions 6133 bytes; total 13353 bytes, 15319 under the 28672 gate and 19415 under the 32 KiB platform cut. At the 8192 hard limit the total is 14325 bytes.
 - Loop: a throwaway prototype that copied, normalized, and link-scanned all 53 retained skills ran in 0.15 seconds. `scripts/check` must finish under one second locally; the workflow under one minute. Measure both and put the numbers in the final report.
@@ -233,7 +233,7 @@ State: `closed`; J1 through J5 accepted. The draft `plan.md` is merged into this
 
 ### Execution boundary and non-goals
 
-Authorized: create and edit files in this repository; commit locally; push `main` to `joshuarli/junior`; set its description; read workflow runs and logs; read `usr` locally or clone its public source when the local checkout is absent; use the GitHub API for the action pin and run status.
+Authorized: create and edit files in this repository; commit locally; push `main` to `joshuarli/jstack`; set its description; read workflow runs and logs; read `usr` locally or clone its public source when the local checkout is absent; use the GitHub API for the action pin and run status.
 
 Forbidden: modifying, committing to, or pushing `usr`; pushing to any other repository; force-pushing; rewriting pushed history; deleting the repository; changing visibility, collaborators, or settings other than the description and the default branch; adding secrets; adding a dependency or a second action; adding a skill that does not exist in `usr`; running a formatter.
 
