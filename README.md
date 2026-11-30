@@ -159,4 +159,6 @@ python3 scripts/test_standards.py
 sh scripts/sync-from-usr --dry-run /path/to/usr
 ```
 
+`scripts/standards` reads the Git state of the current directory and defaults `--dir` to this repository. Run it from `repos/junior` or `repos/junior-prod` as `../jstack/scripts/standards select --base BASE`; the selected standards apply to the target repository, whose own instructions still win.
+
 `scripts/check` prints one line per rule and `check: ok`, or `fail <rule> <file>:<line>` per failure and exits 1. It also runs the standards validator, so a broken standard fails the same gate. CI runs `scripts/check` on push and pull request. The sync dry run should report 26 unchanged, 27 skipped, 2 standards unchanged, 9 standards skipped, and no updates. The standards tests create throwaway Git repositories under `.work/tmp/`.
