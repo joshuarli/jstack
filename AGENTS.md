@@ -8,7 +8,35 @@ Read `.agents/skills/<name>/SKILL.md` when a person names a skill as `$<name>` o
 
 Most skills are listed to the model and may be chosen from an ordinary request. The manual-only skills below are not listed; read one only when a person names it or its outcome. A requested workflow may reuse another skill's documented procedure within its scope and authority.
 
-- `upgrade`: bump dependencies and pins, then run focused checks.
+- `audit-implicit-state-machine`: types that admit forbidden states.
+- `audit-metrics`: user-perceived quality needs a metric and a gate.
+- `be-ambitious`: deepen a task without widening it.
+- `bench-pyramid`: audit and restructure benchmarks.
+- `brainstorm`: evidence-grounded next work.
+- `campaign-plan`: plan a campaign into `docs/roadmap.md`.
+- `campaign-preflight`: make a draft campaign executable.
+- `comment-cleanup`: remove comments, keep constraints.
+- `create-verification-skill`: a skill that proves real behavior.
+- `double-take`: re-examine the last change.
+- `eli5`: explain briefly, keep the substance.
+- `green`: bring CI to green.
+- `hurry-up`: finish, cut optional checks.
+- `in-your-own-words`: restate the goal first.
+- `jank-audit`: find user-facing rough edges.
+- `make-code-search-a-reliable-navigation-boundary`: make code findable.
+- `refactor-web-ui`: redesign through browser screenshots.
+- `rust-cli-lexopt`: one declarative lexopt schema.
+- `rust-hash`: chosen hashbrown hasher.
+- `rust-tui-handroll`: hand-rolled TUI layer.
+- `self-contained-prompt`: a prompt with no missing context.
+- `simplify`: fewer concepts, same behavior.
+- `status`: outcomes, gaps, roadmap, next steps.
+- `test-pyramid`: audit test layers and gates.
+- `ultrareview`: whole-repo audit with ranked findings.
+- `ultratriage`: settle tickets and RFCs.
+- `unslop`: rewrite machine-written prose.
+- `upgrade`: bump dependencies and pins.
+- `yea`: the last reply's approvals cover its work.
 
 ## Working rules
 

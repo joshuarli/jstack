@@ -1,10 +1,27 @@
 #!/usr/bin/env python3
 import re
+import shutil
 import sys
 from pathlib import Path
 
 
-def normalize(skill: Path) -> None:
+def normalize_agents(skill: Path) -> None:
+    agents = skill / "agents"
+    if not agents.is_dir():
+        return
+    for entry in list(agents.iterdir()):
+        if entry.is_file() and entry.name == "openai.yaml" and "allow_implicit_invocation: false" in entry.read_text(encoding="utf-8"):
+            with entry.open("w", encoding="utf-8") as handle:
+                handle.write("policy:\n  allow_implicit_invocation: false\n")
+        elif entry.is_dir():
+            shutil.rmtree(entry)
+        else:
+            entry.unlink()
+    if not any(agents.iterdir()):
+        agents.rmdir()
+
+
+def normalize_frontmatter(skill: Path) -> None:
     skill_md = skill / "SKILL.md"
     text = skill_md.read_text(encoding="utf-8")
     match = re.match(r"^---\n(.*?)\n---\n", text, re.S)
@@ -31,6 +48,11 @@ def normalize(skill: Path) -> None:
         index += 1
     with skill_md.open("w", encoding="utf-8") as handle:
         handle.write("---\n" + "\n".join(kept) + "\n---\n" + text[match.end():])
+
+
+def normalize(skill: Path) -> None:
+    normalize_frontmatter(skill)
+    normalize_agents(skill)
 
 
 def main() -> int:

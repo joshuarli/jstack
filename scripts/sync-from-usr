@@ -145,18 +145,6 @@ EOF
     cp -R "$src" "$work"
     python3 "$ROOT/scripts/normalize_skill.py" "$work"
 
-    if [ -d "$work/agents" ]; then
-        for entry in "$work/agents"/*; do
-            [ -e "$entry" ] || continue
-            base=$(basename "$entry")
-            if [ "$base" = openai.yaml ] && grep -qx '  allow_implicit_invocation: false' "$entry"; then
-                continue
-            fi
-            rm -rf "$entry"
-        done
-        rmdir "$work/agents" 2>/dev/null || true
-    fi
-
     if [ ! -d "$dest" ]; then
         change=add
     elif diff -rq "$work" "$dest" >/dev/null 2>&1; then
