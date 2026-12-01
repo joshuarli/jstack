@@ -3,3 +3,4 @@ check           -
 mdtool          tools/mdtool/src/mdtool.py
 standards       tools/standards/standards.py
 sync-from-usr   -
+verify          -

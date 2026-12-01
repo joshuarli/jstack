@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+
+script_dir=$(dirname "$0")
+cd "$script_dir/.."
+python3.11 --version
+git --version
+python3.11 scripts/check
+python3.11 -m unittest discover -s scripts
+python3.11 scripts/mdtool selftest

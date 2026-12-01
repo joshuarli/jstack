@@ -4,7 +4,7 @@ Joshua Li's jstack mode for Junior, Sentry's Slack agent. The runtime lives in `
 
 When Joshua invokes `$jstack`, Junior switches its Linux sandbox to a Workspace with `repos/jstack`, `repos/junior`, and `repos/junior-prod`. Junior loads the checkouts' repository instructions and skills. jstack supplies Joshua's working rules, skills, and coding standards derived from `joshuarli/usr`.
 
-Confirm executables in the active sandbox. The GitHub Actions Tools plugin supplies `gh actions-lock` and `zizmor`. Keep overlapping GitHub Actions and shell guidance in sync with the app's `diff-quality` references. Each copy serves readers independently. [Runtime dependencies](https://github.com/getsentry/junior/blob/main/packages/junior/src/chat/sandbox/runtime-dependencies.ts) · [GitHub Actions Tools plugin](https://github.com/getsentry/junior-prod/blob/main/app/plugins/github-actions-tools/plugin.yaml) · [Junior diff-quality references](https://github.com/getsentry/junior-prod/tree/main/app/skills/diff-quality/references)
+See [Junior runtime and verification](docs/junior-runtime.md) for the Workspace toolchain, local development, hooks, and evals. Keep overlapping GitHub Actions and shell guidance in sync with the app's `diff-quality` references. Each copy serves readers independently. [Junior diff-quality references](https://github.com/getsentry/junior-prod/tree/main/app/skills/diff-quality/references)
 
 It is a personal configuration, not a distributable library. There is no license file.
 
@@ -175,21 +175,12 @@ The rule for a new CLI: it must be read-only or write only its own record, use t
 - **Tracker.** `junior` and `junior-prod` track planned work in GitHub issues. The review and triage skills file, extend, and close issues with `gh issue`; they do not create a `TODO.md` backlog. RFCs stay in a repository that already keeps them; otherwise the issue carries the options and decision.
 - **No new skills.** Every shipped procedure comes from `usr`. A new skill enters only through `campaign-plan` and preflight.
 - **Checker scope.** The forbidden-token rule covers the repository's instruction and maintenance surface: `AGENTS.md`, `UPSTREAM`, `docs/**`, the skills, the standards, both sync lists, `clis.list`, and workflows. The README is excluded because it must name the dropped harnesses; `scripts/check` is excluded because it contains the patterns.
-- **Publishing.** The repository is public, and `usr` is read-only.
+- **Publishing.** Treat tracked files, history, fixtures, and GitHub posts as public. Keep credentials in the runtime's secret store. Keep private app config, internal artifacts, and transcripts in approved private storage. Review public diffs even when the index check passes.
 
 ## Checks
 
-```sh
-python3 scripts/check
-python3 scripts/standards check
-python3 scripts/standards select --base BASE
-python3 scripts/mdtool check --since BASE
-python3 scripts/mdtool selftest
-python3 scripts/test_check.py
-python3 scripts/test_standards.py
-sh scripts/sync-from-usr --dry-run /path/to/usr
-```
+Run `scripts/verify` after staging changes. It uses Python 3.11, the interpreter declared in the production app, and runs the contract checker, checker and selector tests, and mdtool CLI and embedded tests.
 
-`scripts/standards` reads the Git state of the current directory and defaults `--dir` to this repository. Run it from `repos/junior` or `repos/junior-prod` as `../jstack/scripts/standards select --base BASE`; the selected standards apply to the target repository, whose own instructions still win.
+`scripts/standards` reads the Git state of the current directory. From a sibling checkout, run `python3.11 ../jstack/scripts/standards select --base BASE` to check the target repository's changes.
 
-`scripts/check` prints one line per rule and `check: ok`, or `fail <rule> <file>:<line>` per failure and exits 1. It also runs the standards validator, so a broken standard fails the same gate, and fails on an executable in `scripts/` that `clis.list` does not name. CI runs `scripts/check`, `scripts/test_check.py`, `scripts/test_standards.py`, and `scripts/mdtool selftest` on push and pull request. At the pinned source revision the sync dry run should report no updates. The standards tests create throwaway Git repositories under `.work/tmp/`.
+`scripts/check` prints one line per rule and `check: ok`, or `fail <rule> <file>:<line>` per failure and exits 1. The public-tree rule reads the Git index. The other rules check the working tree. Run the checker from a Git checkout. CI runs the contract checker, the checker and selector test files, and mdtool's embedded suite. The missing upstream mdtool CLI tests are adapted in `scripts/test_mdtool.py` and run by `scripts/verify`. At the pinned source revision the sync dry run should report no updates.

@@ -62,6 +62,7 @@ class Fixture:
         self.tmp = tempfile.TemporaryDirectory(dir=WORK)
         self.root = Path(self.tmp.name) / "root"
         self.root.mkdir()
+        self.git("init", "--quiet")
         self.write("AGENTS.md", "# Fixture\n\n## Skills\n")
         self.write("UPSTREAM", "https://example.invalid/usr\n" + "0" * 40 + "\n")
         self.write("scripts/sync.list", "")
@@ -80,6 +81,9 @@ class Fixture:
 
     def path(self, name: str) -> Path:
         return self.root / name
+
+    def git(self, *args: str) -> None:
+        subprocess.run(("git", *args), cwd=self.root, check=True, capture_output=True)
 
     def write(self, name: str, text: str) -> None:
         path = self.path(name)
@@ -116,6 +120,31 @@ class CheckTests(unittest.TestCase):
             result = fixture.check()
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertIn("check: ok", result.stdout)
+
+    def test_public_check_uses_staged_content_without_echoing_it(self):
+        with Fixture() as fixture:
+            fixture.write("notes.txt", "-----BEGIN OPENSSH PRIVATE KEY-----\nsynthetic body\n")
+            fixture.git("add", "--", "notes.txt")
+            fixture.write("notes.txt", "sanitized working copy\n")
+
+            result = fixture.check()
+            self.assertEqual(1, result.returncode)
+            self.assertIn("fail public-tree notes.txt:", result.stderr)
+            self.assertNotIn("synthetic body", result.stdout + result.stderr)
+            self.assertNotIn("BEGIN OPENSSH", result.stdout + result.stderr)
+
+            fixture.git("add", "--", "notes.txt")
+            self.assertEqual(0, fixture.check().returncode)
+
+    def test_public_check_rejects_staged_dotenv_and_allows_example(self):
+        with Fixture() as fixture:
+            fixture.write("config/.env.local", "TOKEN=fake-value\n")
+            fixture.write("config/.env.example", "TOKEN=\n")
+            fixture.git("add", "--", "config/.env.example")
+            self.assertEqual(0, fixture.check().returncode)
+
+            fixture.git("add", "--", "config/.env.local")
+            self.assert_fails(fixture, "public-tree", "config/.env.local")
 
     def test_token_in_each_covered_file(self):
         cases = {

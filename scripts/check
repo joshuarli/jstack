@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -14,6 +15,7 @@ LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 INDEX_RE = re.compile(r"^- `([a-z0-9-]+)`: ", re.M)
 NAME_RE = re.compile(r"^[a-z0-9-]+$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+PRIVATE_KEY_HEADER = r"^-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY( BLOCK)?-----[[:space:]]*$"
 
 
 def scalar(value: str, where: str) -> str:
@@ -91,11 +93,35 @@ def strip_fences(text: str) -> str:
     return text
 
 
+def public_tree_findings(root: Path) -> list[tuple[Path, str]]:
+    prefix = subprocess.run(("git", "rev-parse", "--show-prefix"), cwd=root, capture_output=True)
+    if prefix.returncode or prefix.stdout.strip():
+        return [(root, "public-tree check requires a Git checkout root")]
+
+    index = subprocess.run(("git", "ls-files", "--cached", "-z"), cwd=root, capture_output=True)
+    keys = subprocess.run(
+        ("git", "grep", "--cached", "-IlzE", "-e", PRIVATE_KEY_HEADER, "--"),
+        cwd=root,
+        capture_output=True,
+    )
+    if index.returncode or keys.returncode not in (0, 1):
+        return [(root, "could not inspect the Git index for public-tree checks")]
+
+    findings: list[tuple[Path, str]] = []
+    for filename in set(index.stdout.split(b"\0")) - {b""}:
+        path = Path(os.fsdecode(filename))
+        if path.name == ".env" or (path.name.startswith(".env.") and path.name != ".env.example"):
+            findings.append((path, "dotenv file is tracked; use a synthetic .env.example"))
+    for filename in set(keys.stdout.split(b"\0")) - {b""}:
+        findings.append((Path(os.fsdecode(filename)), "private key header in indexed content"))
+    return sorted(findings)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         prog="check",
         description="Check the Junior instruction repository contract.",
-        epilog="example: python3 scripts/check --root .work/tmp/copy",
+        epilog="example: python3.11 scripts/check --root .work/tmp/checkout",
     )
     parser.add_argument("--version", action="version", version=f"check {VERSION}")
     parser.add_argument("--root", default=None, help="repository root to check")
@@ -111,6 +137,9 @@ def main() -> int:
         except ValueError:
             shown = path
         errors.append(f"fail {rule} {shown}:{line} {detail}")
+
+    for path, detail in public_tree_findings(root):
+        fail("public-tree", path, 1, detail)
 
     skill_dirs = sorted(p for p in skills_dir.iterdir() if p.is_dir()) if skills_dir.is_dir() else []
     manual: set[str] = set()
@@ -369,6 +398,7 @@ def main() -> int:
     print(f"ok clis {len(clis)}")
     print(f"ok index {len(index)}")
     print(f"ok upstream+pins {len(workflows)}")
+    print("ok public-tree")
     print("check: ok")
     return 0
 

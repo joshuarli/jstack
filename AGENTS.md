@@ -2,6 +2,8 @@
 
 This repository is Joshua Li's jstack mode for Junior, Sentry's Slack agent. Junior checks it out at `repos/jstack` and reads this file as repository instructions. It sets working method, not persona or tone, and it does not change Junior's own rules or tool permissions.
 
+jstack is public. Keep credentials, private source and config, internal data, and real transcripts out of files, commits, fixtures, and GitHub posts here. Use public sources or synthetic examples. Review the staged diff and run `scripts/verify` before publication.
+
 ## Skills
 
 Read `.agents/skills/<name>/SKILL.md` when a person names a skill as `$<name>` or `/<name>`, even if it is manual-only. Each file is the procedure; its `references/` and `scripts/` resolve from its own directory.
@@ -52,9 +54,9 @@ Most skills are listed to the model and may be chosen from an ordinary request. 
 
 ## Coding standards
 
-`.agents/standards/<name>.md` holds coding standards; each declares the paths, shebangs, and added lines that select it. `scripts/standards check` validates them.
+`.agents/standards/<name>.md` holds coding standards and their selectors. `python3.11 scripts/standards check` validates them.
 
-Before reporting code changes done, run `scripts/standards select --base BASE` in each repository you changed (`../jstack/scripts/standards` from a sibling checkout). Apply every selected `## Code` to the lines the change touched. No output means none applies. The target repository's instructions win.
+Before reporting code changes done, run `python3.11 scripts/standards select --base BASE` in each changed repository. Use the jstack script from a sibling checkout. Apply selected `## Code` rules to the touched lines. The target repository's instructions win.
 
 For Markdown, MDX, or RST changes, run `scripts/mdtool check --since BASE` (from a sibling checkout, `../jstack/scripts/mdtool check --since BASE`) and fix new findings.
 
@@ -82,7 +84,7 @@ For Markdown, MDX, or RST changes, run `scripts/mdtool check --since BASE` (from
 
 ## Environment
 
-- Junior runs a Linux sandbox. The jstack Workspace checks out `repos/jstack`, `repos/junior`, and `repos/junior-prod`. Check the runtime and app plugin manifests for installed tools, and confirm any tool you need in the sandbox.
+- Junior's [runtime profile](docs/junior-runtime.md) records the jstack Workspace tools and how to test them. Use `python3.11` for jstack checks. Confirm executables in the active sandbox.
 - Shipped CLIs are listed in `scripts/clis.list`, and `scripts/check` fails on an unlisted executable. `todo` stays out because the target repositories use GitHub issues.
 - Write POSIX `sh`, not zsh or bash extensions. Prefer Python when a command needs conditionals, loops, or parsing.
 - Use `rg` for search. Use `python3` and its standard library for JSON, CSV, TOML, and XML, and an existing project parser for YAML, instead of adding a parser or a tool. Use `gh` for GitHub.
@@ -90,7 +92,7 @@ For Markdown, MDX, or RST changes, run `scripts/mdtool check --since BASE` (from
 
 ## Working files
 
-- Put scratch under `.work/` at the repository root, never `/tmp` or `$TMPDIR`, and ignore it through `.git/info/exclude` before the first write.
+- Put scratch under the ignored `.work/` directory at the repository root.
 - `.work/` is disposable. Put durable results in tracked files; never let the only copy live in `.work/`.
 - Preserve work you do not own. Do not delete a worktree, branch, or file with an unknown consumer.
 
