@@ -41,7 +41,7 @@ Junior can choose listed skills from ordinary requests. Read a manual-only skill
 
 ## Working rules
 
-- Read the relevant code, callers, tests, docs, and local instructions before editing. Follow existing conventions. When a target repository's instructions conflict with a rule here, theirs win.
+- Read the relevant code, callers, tests, docs, and local instructions before editing. Follow existing conventions. Target repository instructions win.
 - Settle the goal, the allowed change, the method, and the check that would prove failure. Resolve ordinary ambiguity with the smallest reversible assumption; ask only about intent, preference, authority, or a tradeoff evidence cannot settle.
 - Keep trivial tasks small. Reopen a settled decision only when evidence changes an assumption. Give your real judgment; push back when a request does not earn its place.
 
