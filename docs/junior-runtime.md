@@ -6,7 +6,8 @@ The jstack Workspace loads jstack alongside Junior and the production app. Use t
 | --- | --- |
 | Hosted sandbox | Junior selects Vercel `node24`. A stock `node24` sandbox on 2026-12-01 ran Amazon Linux 2023 on `x86_64`, Node 24.22.3, Git 2.56.1, and `/usr/bin/python3` 3.9.25. |
 | jstack Python | Use `python3.14`, the system package declared by the production app's Headshot plugin. Installing it in the stock sandbox provided CPython 3.14.10. Headshot uses a separate virtualenv. The standards selector uses `tomllib`, which the stock Python 3.9 lacks. |
-| GitHub Actions | The app's GitHub Actions Tools plugin supplies `gh actions-lock` and `zizmor`. Check for `prek` in the active sandbox before relying on it. |
+| GitHub Actions | The app's GitHub Actions Tools plugin supplies `gh actions-lock`, `zizmor`, and `prek`. |
+| Publishing jstack | Junior cannot push to `joshuarli/jstack`. Commit locally and attach the commits as a `git format-patch` file for the owner to apply with `git am`. |
 | Local Docker provider | Junior builds an Amazon Linux 2023 image with Node 24. The local image has a smaller tool inventory than a hosted app snapshot. Confirm or provision Python 3.14 before using the local image to qualify jstack. |
 
 [Junior runtime selection](https://github.com/getsentry/junior/blob/main/packages/junior/src/chat/sandbox/snapshot/runtime.ts) · [Local runtime image](https://github.com/getsentry/junior/blob/main/packages/junior/src/chat/sandbox/docker/runtime-image.ts) · [App plugin manifests](https://github.com/getsentry/junior-prod/tree/main/app/plugins)
