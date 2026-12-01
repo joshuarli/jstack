@@ -57,7 +57,7 @@ Junior can choose listed skills from ordinary requests. Read a manual-only skill
 
 `.agents/standards/<name>.md` holds coding standards and their selectors. `python3.14 scripts/standards check` validates them.
 
-Before reporting code changes done, run `python3.14 scripts/standards select --base BASE` in each changed repository. Use the jstack script from a sibling checkout. Apply selected `## Code` rules to the touched lines. The target repository's instructions win.
+Before reporting code changes done, run `python3.14 scripts/standards select --base BASE` in each changed repository (jstack's script from a sibling checkout), apply the selected `## Code` rules to the touched lines, then run `simplify` on the diff unasked. The target repository's instructions win.
 
 For Markdown, MDX, or RST changes, run `scripts/mdtool check --since BASE` (from a sibling checkout, `../jstack/scripts/mdtool check --since BASE`) and fix new findings.
 
