@@ -27,6 +27,7 @@ Most skills are listed to the model and may be chosen from an ordinary request. 
 - `refactor-web-ui`: redesign through browser screenshots.
 - `self-contained-prompt`: a prompt with no missing context.
 - `simplify`: fewer concepts, same behavior.
+- `standardize`: adopt named coding standards across a repository or selected paths.
 - `status`: outcomes, gaps, roadmap, next steps.
 - `test-pyramid`: audit test layers and gates.
 - `ultrareview`: whole-repo audit with ranked findings.
@@ -81,7 +82,7 @@ For Markdown, MDX, or RST changes, run `scripts/mdtool check --since BASE` (from
 
 ## Environment
 
-- Junior runs an ephemeral Linux sandbox with `git`, `gh`, `bash`, `node`/`pnpm`, `python3`, and `rg`. It has no home-directory sync, no macOS, no local services, and no path outside the checkout it was given.
+- Junior runs a Linux sandbox. The jstack Workspace checks out `repos/jstack`, `repos/junior`, and `repos/junior-prod`. Check the runtime and app plugin manifests for installed tools, and confirm any tool you need in the sandbox.
 - Shipped CLIs are listed in `scripts/clis.list`, and `scripts/check` fails on an unlisted executable. `todo` stays out because the target repositories use GitHub issues.
 - Write POSIX `sh`, not zsh or bash extensions. Prefer Python when a command needs conditionals, loops, or parsing.
 - Use `rg` for search. Use `python3` and its standard library for JSON, CSV, TOML, and XML, and an existing project parser for YAML, instead of adding a parser or a tool. Use `gh` for GitHub.

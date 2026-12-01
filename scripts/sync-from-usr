@@ -16,9 +16,10 @@ usage() {
 usage: sync-from-usr [--dry-run] [--force] [--allow-newer] PATH
 
 PATH is a joshuarli/usr checkout. Only skills named in scripts/sync.list and
-standards named in scripts/standards.list are copied. Skills lose the metadata
-block and non-policy agents files. Adapted entries are not overwritten without
---force. A HEAD that differs from UPSTREAM needs --allow-newer.
+standards named in scripts/standards.list are eligible for copying. Skills lose
+the metadata block and non-policy agents files. Adapted entries are not
+overwritten without --force. Local standards always stay in jstack.
+A HEAD that differs from UPSTREAM needs --allow-newer.
 
 example: sh scripts/sync-from-usr --dry-run ../usr
 EOF
@@ -224,7 +225,7 @@ EOF
         exit 2
     fi
     case "$mode" in
-        keep|adapt) ;;
+        keep|adapt|local) ;;
         *) echo "sync-from-usr: unknown mode '$mode'" >&2; exit 2 ;;
     esac
     case "$name" in
@@ -239,6 +240,15 @@ EOF
 
     src="$SRC/dotfiles/base/.agents/standards/$name.md"
     dest="$STANDARDS/$name.md"
+    if [ "$mode" = local ]; then
+        if [ ! -f "$dest" ]; then
+            echo "sync-from-usr: local standard '$name' is missing" >&2
+            exit 2
+        fi
+        echo "skip local standard $name"
+        sskipped=$((sskipped + 1))
+        continue
+    fi
     if [ ! -f "$src" ]; then
         echo "sync-from-usr: source standard '$name' is missing" >&2
         exit 2

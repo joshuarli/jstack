@@ -152,7 +152,7 @@ class CheckTests(unittest.TestCase):
     def test_repository_standards_are_valid(self):
         result = run("check", cwd=ROOT)
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertIn("11 standards ok", result.stdout)
+        self.assertIn("standards ok", result.stdout)
 
     def test_invalid_example_fails_closed(self):
         (self.directory / "fixture.md").write_text(
@@ -190,7 +190,12 @@ class CheckTests(unittest.TestCase):
     def test_list_names_every_standard(self):
         result = run("list", "--json", cwd=ROOT)
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual(11, len(json.loads(result.stdout)))
+        expected = {
+            line.split()[1]
+            for line in (ROOT / "scripts/standards.list").read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        }
+        self.assertEqual(expected, {standard["name"] for standard in json.loads(result.stdout)})
 
 
 if __name__ == "__main__":

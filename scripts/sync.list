@@ -39,6 +39,7 @@ adapt   scrub
 keep    self-contained-prompt
 adapt   simplify
 adapt   single-source-of-truth
+adapt   standardize
 adapt   status
 keep    technical-writing
 keep    test-audit

@@ -265,7 +265,7 @@ def main() -> int:
                 fail("standards", standards_list.relative_to(root), number, "expected mode and standard")
                 continue
             mode, name = fields
-            if mode not in ("keep", "adapt"):
+            if mode not in ("keep", "adapt", "local"):
                 fail("standards", standards_list.relative_to(root), number, f"unknown mode {mode!r}")
             if not NAME_RE.match(name):
                 fail("standards", standards_list.relative_to(root), number, f"invalid standard name {name!r}")

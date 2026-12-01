@@ -1,8 +1,10 @@
 # jstack
 
-Joshua Li's jstack mode for [Junior](https://sentry.io/), Sentry's Slack agent.
+Joshua Li's jstack mode for Junior, Sentry's Slack agent. The runtime lives in `~/dev/junior` and the production app configuration lives in `~/dev/junior-prod`. [Junior runtime](https://github.com/getsentry/junior) · [Junior production app](https://github.com/getsentry/junior-prod)
 
-When Joshua invokes `$jstack`, Junior switches its Linux sandbox into a Workspace that checks out this repository at `repos/jstack`. Every turn then includes the root `AGENTS.md` and the names and descriptions of the listed skills. This repository is the distilled, sandbox-safe subset of `joshuarli/usr`: instructions, engineering-method skills, and deterministically selected coding standards, with the harness, host, and fleet-specific material removed.
+When Joshua invokes `$jstack`, Junior switches its Linux sandbox to a Workspace with `repos/jstack`, `repos/junior`, and `repos/junior-prod`. Junior loads the checkouts' repository instructions and skills. jstack supplies Joshua's working rules, skills, and coding standards derived from `joshuarli/usr`.
+
+Confirm executables in the active sandbox. The GitHub Actions Tools plugin supplies `gh actions-lock` and `zizmor`. Keep overlapping GitHub Actions and shell guidance in sync with the app's `diff-quality` references. Each copy serves readers independently. [Runtime dependencies](https://github.com/getsentry/junior/blob/main/packages/junior/src/chat/sandbox/runtime-dependencies.ts) · [GitHub Actions Tools plugin](https://github.com/getsentry/junior-prod/blob/main/app/plugins/github-actions-tools/plugin.yaml) · [Junior diff-quality references](https://github.com/getsentry/junior-prod/tree/main/app/skills/diff-quality/references)
 
 It is a personal configuration, not a distributable library. There is no license file.
 
@@ -36,19 +38,19 @@ sh scripts/sync-from-usr --dry-run /path/to/usr   # preview
 sh scripts/sync-from-usr /path/to/usr             # copy
 ```
 
-The script reads only the `keep` and `adapt` entries in `scripts/sync.list` and `scripts/standards.list`. It copies each skill through a temporary directory, strips the `metadata` block, reduces `agents/openai.yaml` to the policy-only marker, and prints `add`, `update`, `unchanged`, or `skip adapted`. It copies standards as files and prints the same states with a `standard` label. It never writes an `adapt` entry without `--force`.
+The script copies `keep` and `adapt` entries from `scripts/sync.list` and `scripts/standards.list`. It normalizes skill metadata and prints whether each entry was added, updated, unchanged, or skipped. Use `--force` to refresh adapted entries. The `local` mode in `scripts/standards.list` keeps a jstack-owned standard out of sync, including when `--force` is used.
 
 It also checks provenance: a dirty source checkout fails, a HEAD that differs from `UPSTREAM` fails unless `--allow-newer` is passed, and a skill directory or standard file that is not in its list fails. A re-derivation updates `UPSTREAM`, this table, and the counts in one commit. A new skill enters only through `campaign-plan` and preflight; neither list grows silently.
 
 ## Budget
 
-The platform cuts the loaded text at 32 KiB. `scripts/check` enforces tighter limits: `AGENTS.md` at most 8192 bytes, the parsed descriptions of listed skills at most 20480, and their sum at most 28672. The checker currently reports `AGENTS.md` 7894 bytes, listed descriptions 6069 bytes, and 13963 bytes total.
+The platform cuts the loaded text at 32 KiB. `scripts/check` enforces tighter limits: `AGENTS.md` at most 8192 bytes, the parsed descriptions of listed skills at most 20480, and their sum at most 28672. Run `scripts/check` for the current counts.
 
 ## Classification
 
-The source has 77 skill directories: this repository ships 50 and drops 27. 26 of the shipped skills are manual-only. `kept` means the body is unchanged after frontmatter normalization; `adapted` means the body changed for the sandbox; `dropped` means the skill is not shipped.
+The source has 77 skill directories. jstack ships 51 and drops 26. `kept` means the body is unchanged after frontmatter normalization. `adapted` means the body changed for the sandbox. `dropped` means the skill is absent.
 
-### Dropped (27)
+### Dropped (26)
 
 | Skill | Reason |
 | --- | --- |
@@ -73,14 +75,13 @@ The source has 77 skill directories: this repository ships 50 and drops 27. 26 o
 | `rust-tui-handroll` | No Rust in the target repositories. |
 | `session-handoff` | Local agent session stores. |
 | `sleep` | Harness scheduling and unattended-mode wrapper. |
-| `standardize` | Home-directory procedure; the CLI and the completion gate in `AGENTS.md` carry the rules. |
 | `stats-improve` | Local stats checkout and Cloudflare deploys. |
 | `stuff-registries` | The stuff CLI and private registries. |
 | `todo` | The todo CLI owns the record format and IDs. |
 | `vacation` | Worktree housekeeping and lane state. |
 | `webmcp` | bctl browser sessions. |
 
-### Adapted (27)
+### Adapted (28)
 
 | Skill | Change |
 | --- | --- |
@@ -105,6 +106,7 @@ The source has 77 skill directories: this repository ships 50 and drops 27. 26 o
 | `scrub` | Replaced TODO.md and RFC reads with the repository's issues and RFCs. |
 | `simplify` | Pointed the performance link at docs/performance.md. |
 | `single-source-of-truth` | Removed the mdtool branch. |
+| `standardize` | Uses the jstack selector and standards in the target checkout. Applies whole-repository adoption, including GitHub Actions and prek. |
 | `status` | Replaced the home-repos lookup with sibling checkouts; reads the open issues. |
 | `test-pyramid` | Fixed both performance links to docs/performance.md. |
 | `ultrareview` | Replaced audit-jstack, docs-refresh, standards, and orchestrate references; findings are GitHub issues. |
@@ -118,7 +120,7 @@ Unchanged beyond frontmatter normalization: `api-surface-and-module-boundaries`,
 
 ### Standards
 
-The source has 22 standards: this repository ships 11 and drops 11. `kept` means the rule set is unchanged; `adapted` means the body changed for the target repositories; `dropped` means the standard is not shipped.
+The source has 22 standards. jstack ships 11 from `usr` and one local standard. `kept` means the rule set is unchanged. `adapted` means the body changed for the target repositories. `dropped` means the standard is absent.
 
 | Standard | Mode | Change or reason |
 | --- | --- | --- |
@@ -127,7 +129,8 @@ The source has 22 standards: this repository ships 11 and drops 11. `kept` means
 | `cli-interrupt` | adapted | Replaced the `design-cli` pointer with the repository's CLI rules. |
 | `durable-state` | adapted | Excluded `.gitattributes` and Git ignore files from the broad content trigger. |
 | `error-model` | adapted | Excluded `.gitattributes` and Git ignore files from the broad content trigger. |
-| `github-actions` | adapted | Replaced `pinact` with full-SHA pins resolved through `gh api`; lint rows became review rules. |
+| `github-actions` | adapted | Uses SHA pins or verified workflow lockfiles and adds whole-repository zizmor and prek adoption. |
+| `prek` | local | Defines the hook configuration baseline and GitHub Actions hooks. |
 | `lifecycle-concurrency` | adapted | Excluded `.gitattributes` and Git ignore files from the broad content trigger. |
 | `os-boundaries` | adapted | Replaced the fleet `platform` pointer with the repository's declared targets. |
 | `portability` | adapted | Removed the `platform` pointer and the `~/Library` example, which the token rule rejects. |
@@ -165,7 +168,7 @@ The rule for a new CLI: it must be read-only or write only its own record, use t
 
 - **Classification.** Drop when a load-bearing procedure needs a named harness, a local-only tool, a home path, session transcripts, model-tier routing, or a service the sandbox lacks; adapt when the body is portable and the edits are names, links, or a few procedure lines; keep when the body works after frontmatter normalization. A tie goes to drop.
 - **Normalization.** Every copied skill loses `metadata.opencode/*` keys. Every `agents/openai.yaml` is reduced to the policy-only marker. No other harness-specific files ship under `agents/`.
-- **Manual-only.** 29 skills keep both hiding markers. Their one-line index is in `AGENTS.md`; a person can name a skill with `$<name>` or `/<name>` and Junior reads the file.
+- **Manual-only.** Skills with both hiding markers appear in the `AGENTS.md` index. A person can name a skill with `$<name>` or `/<name>` and Junior reads the file.
 - **No `SKILLS.md`.** The `AGENTS.md` index and this section replace the source guide.
 - **Standards.** `usr`'s coding standards are mirrored as a portable subset under `.agents/standards/`, with the CLI under `scripts/standards`. The target repository's own instructions win, so the fleet-specific stack standards are dropped and the TypeScript and GitHub Actions standards are adapted to Junior. The completion gate is one `select --base` run per changed repository, from the repository itself or from a sibling checkout.
 - **CLI allowlist.** `scripts/clis.list` names every shipped executable; `scripts/check` fails on an unlisted one, and rejects `todo` even if listed. `todo` stays out because junior and junior-prod track planned work in GitHub issues, and its workspace lookup assumes a home directory the sandbox does not have. A new CLI needs the rule above and a recorded reason.
@@ -189,4 +192,4 @@ sh scripts/sync-from-usr --dry-run /path/to/usr
 
 `scripts/standards` reads the Git state of the current directory and defaults `--dir` to this repository. Run it from `repos/junior` or `repos/junior-prod` as `../jstack/scripts/standards select --base BASE`; the selected standards apply to the target repository, whose own instructions still win.
 
-`scripts/check` prints one line per rule and `check: ok`, or `fail <rule> <file>:<line>` per failure and exits 1. It also runs the standards validator, so a broken standard fails the same gate, and fails on an executable in `scripts/` that `clis.list` does not name. CI runs `scripts/check`, `scripts/test_check.py`, `scripts/test_standards.py`, and `scripts/mdtool selftest` on push and pull request. The sync dry run should report 23 unchanged, 27 skipped, 2 standards unchanged, 9 standards skipped, and no updates. The standards tests create throwaway Git repositories under `.work/tmp/`.
+`scripts/check` prints one line per rule and `check: ok`, or `fail <rule> <file>:<line>` per failure and exits 1. It also runs the standards validator, so a broken standard fails the same gate, and fails on an executable in `scripts/` that `clis.list` does not name. CI runs `scripts/check`, `scripts/test_check.py`, `scripts/test_standards.py`, and `scripts/mdtool selftest` on push and pull request. At the pinned source revision the sync dry run should report no updates. The standards tests create throwaway Git repositories under `.work/tmp/`.

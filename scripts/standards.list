@@ -6,6 +6,7 @@ adapt github-actions
 adapt lifecycle-concurrency
 adapt os-boundaries
 adapt portability
+local prek
 keep  python
 adapt security
 keep  shell
