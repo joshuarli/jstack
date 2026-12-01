@@ -163,8 +163,10 @@ class ResolveTests(unittest.TestCase):
                 self.assertEqual(0, result.returncode, result.stderr)
                 self.assertTrue(result.stdout.startswith("github-actions\t"), result.stdout)
 
-    def test_resolve_json_reports_single_standard(self):
-        names = {item["name"] for item in json.loads(run("resolve", "--json", "github", "actions", cwd=ROOT).stdout)}
+    def test_ci_resolves_to_github_actions_in_json(self) -> None:
+        result = self.resolve("--json", "CI")
+        self.assertEqual(0, result.returncode, result.stderr)
+        names = {item["name"] for item in json.loads(result.stdout)}
         self.assertEqual({"github-actions"}, names)
 
     def test_unknown_name_fails_with_available_names(self):

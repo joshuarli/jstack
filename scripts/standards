@@ -320,6 +320,10 @@ def resolve_name(standards: Sequence[Standard], query: str) -> Standard:
     for standard in standards:
         if standard.name == norm:
             return standard
+    if norm == "ci":
+        for standard in standards:
+            if standard.name == "github-actions":
+                return standard
     tokens = set(norm.split("-"))
     subset = [s for s in standards if tokens and tokens <= set(s.name.split("-"))]
     if len(subset) == 1:
@@ -508,7 +512,7 @@ EXAMPLES = {
     "select": ["standards select", "standards select --base origin/main --json", "standards select --tree", "standards select tools/cli.py"],
     "explain": ["standards explain tools/cli.py"],
     "list": ["standards list --json"],
-    "resolve": ["standards resolve github actions", "standards resolve github-actions --json"],
+    "resolve": ["standards resolve ci", "standards resolve github-actions --json"],
     "check": ["standards check"],
 }
 
@@ -563,7 +567,7 @@ def parser() -> TopParser:
     why.add_argument("files", nargs="+", metavar="FILE", help="files to evaluate in full")
     listing = command("list", "Print every standard.")
     listing.add_argument("--json", action="store_true", help="print a JSON array")
-    resolving = command("resolve", "Print the standard matching a free-text name.")
+    resolving = command("resolve", "Print the standard matching a free-text name. The alias ci resolves to github-actions.")
     resolving.add_argument("--json", action="store_true", help="print a JSON array")
     resolving.add_argument("words", nargs="*", metavar="WORD", help="words naming one standard")
     command("check", "Validate every standard and its examples.")

@@ -1,12 +1,12 @@
 ---
 name: standardize
-description: "Use when asked to standardize a repository or selected paths against jstack coding standards, including requests like standardize github actions. Apply the selected rules and complete whole-repository adoption where in scope."
+description: "Use when asked to standardize a repository or selected paths against jstack coding standards. CI means GitHub Actions. Apply the selected rules and complete whole-repository adoption where in scope."
 disable-model-invocation: true
 ---
 
 # Standardize
 
-Bring the target repository up to the requested [jstack standards](../../standards/). Invoke with `$standardize` plus words naming the standard (`/standardize` still works); names match by intent, so `github actions` and `github-actions` select the same standard. Combine skills in one message, as in `$jstack $standardize github actions for getsentry/sentry`. Name `prek` alone for the hook configuration.
+Invoke `$standardize` or `/standardize` with the [standard](../../standards/) you want. Use `ci`, `github actions`, or `github-actions` for the GitHub Actions standard. For example, send `$jstack $standardize ci for getsentry/sentry`. Use `prek` for the hook configuration.
 
 1. Read the target repository's instructions and working diff. Run jstack's `scripts/standards resolve <words>` with `python3.14` to map the requested words to one standard name; it accepts spaces, hyphens, and close variants and fails with the available names when unclear. With no standard named, use `select --tree`, or `select -- PATH...` for named files. For a directory argument, select from the files under it.
 2. Read each selected standard in full. Survey tracked and untracked first-party files in scope. Exclude vendored and generated files. For whole-repository runs, apply `## Code` and `## Adoption`, including companion standards named in the adoption procedure. For path-limited runs, apply `## Code` within those paths and report missing repository-wide checks. If the selected standard has no inputs in scope, report that outcome. An explicit `standardize prek` can bootstrap a missing hook configuration.
