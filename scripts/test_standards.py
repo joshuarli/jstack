@@ -127,7 +127,7 @@ class SelectTests(unittest.TestCase):
         self.repo.write(".github/workflows/ci.yml", "name: ci\n")
         self.repo.write(".github/dependabot.yml", "version: 2\n")
         self.repo.write(".pre-commit-config.yaml", "repos: []\n")
-        self.assertEqual({"github-actions", "prek", "python", "typescript"}, self.select("--tree"))
+        self.assertEqual({"github-actions", "prek", "python", "python-typing", "typescript"}, self.select("--tree"))
         self.assertEqual({"github-actions"}, self.select("--", ".github/dependabot.yml"))
         self.assertEqual({"prek"}, self.select("--", ".pre-commit-config.yaml"))
 

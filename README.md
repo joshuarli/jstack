@@ -120,7 +120,7 @@ Unchanged beyond frontmatter normalization: `api-surface-and-module-boundaries`,
 
 ### Standards
 
-The source has 22 standards. jstack ships 11 from `usr` and one local standard. `kept` means the rule set is unchanged. `adapted` means the body changed for the target repositories. `dropped` means the standard is absent.
+The source has 22 standards. jstack ships 11 from `usr` and two local standards. `kept` means the rule set is unchanged. `adapted` means the body changed for the target repositories. `dropped` means the standard is absent.
 
 | Standard | Mode | Change or reason |
 | --- | --- | --- |
@@ -131,6 +131,7 @@ The source has 22 standards. jstack ships 11 from `usr` and one local standard. 
 | `error-model` | adapted | Excluded `.gitattributes` and Git ignore files from the broad content trigger. |
 | `github-actions` | adapted | Uses SHA pins or verified workflow lockfiles and adds whole-repository zizmor and prek adoption. |
 | `prek` | local | Defines the hook configuration baseline and GitHub Actions hooks. |
+| `python-typing` | local | Provisional. Requires ty 1.0 or later with every rule at error; getsentry/sentry and getsentry/getsentry keep mypy. |
 | `lifecycle-concurrency` | adapted | Excluded `.gitattributes` and Git ignore files from the broad content trigger. |
 | `os-boundaries` | adapted | Replaced the fleet `platform` pointer with the repository's declared targets. |
 | `portability` | adapted | Removed the `platform` pointer and the `~/Library` example, which the token rule rejects. |
