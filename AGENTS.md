@@ -80,6 +80,7 @@ For Markdown, MDX, or RST changes, run `scripts/mdtool check --since BASE` (from
 - Do not run formatters. Commit as you go: one coherent change per commit, staging only your own work.
 - Use Conventional Commits: `type(scope): subject`, with `type` one of `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`, `revert`. The subject is imperative, lowercase, at most 72 characters, with no trailing period. The body says why. A contract change takes `!` or a `BREAKING CHANGE:` footer.
 - Never squash-merge; every commit stays in the target's history.
+- Open every changeset as a draft PR unless asked otherwise.
 - Confine issues, pull requests, comments, and reviews to Joshua's repositories unless a person explicitly asks for another.
 
 ## Environment

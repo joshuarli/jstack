@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import difflib
 import json
 import os
 import re
@@ -308,6 +309,31 @@ def load(directory: Path) -> tuple[Standard, ...]:
     return tuple(load_one(path) for path in files)
 
 
+def normalize_query(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.strip().lower()).strip("-")
+
+
+def resolve_name(standards: Sequence[Standard], query: str) -> Standard:
+    norm = normalize_query(query)
+    if not norm:
+        raise Failure("resolve needs a standard name")
+    for standard in standards:
+        if standard.name == norm:
+            return standard
+    tokens = set(norm.split("-"))
+    subset = [s for s in standards if tokens and tokens <= set(s.name.split("-"))]
+    if len(subset) == 1:
+        return subset[0]
+    if len(subset) > 1:
+        names = ", ".join(sorted(s.name for s in subset))
+        raise Failure(f"{query!r} matches several standards: {names}")
+    close = difflib.get_close_matches(norm, [s.name for s in standards], n=1, cutoff=0.6)
+    if close:
+        return next(s for s in standards if s.name == close[0])
+    names = ", ".join(sorted(s.name for s in standards))
+    raise Failure(f"unknown standard {query!r}; available: {names}")
+
+
 def verify_examples(standard: Standard) -> list[str]:
     errors = []
     for example in standard.examples:
@@ -482,6 +508,7 @@ EXAMPLES = {
     "select": ["standards select", "standards select --base origin/main --json", "standards select --tree", "standards select tools/cli.py"],
     "explain": ["standards explain tools/cli.py"],
     "list": ["standards list --json"],
+    "resolve": ["standards resolve github actions", "standards resolve github-actions --json"],
     "check": ["standards check"],
 }
 
@@ -536,6 +563,9 @@ def parser() -> TopParser:
     why.add_argument("files", nargs="+", metavar="FILE", help="files to evaluate in full")
     listing = command("list", "Print every standard.")
     listing.add_argument("--json", action="store_true", help="print a JSON array")
+    resolving = command("resolve", "Print the standard matching a free-text name.")
+    resolving.add_argument("--json", action="store_true", help="print a JSON array")
+    resolving.add_argument("words", nargs="*", metavar="WORD", help="words naming one standard")
     command("check", "Validate every standard and its examples.")
     return top
 
@@ -565,6 +595,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         standards = load(args.dir)
         if args.command == "list":
             sys.stdout.write(render_list(standards, args.json))
+        elif args.command == "resolve":
+            sys.stdout.write(render_list((resolve_name(standards, " ".join(args.words)),), args.json))
         elif args.command == "explain":
             sys.stdout.write(render_explain(standards, from_files(args.files)))
         else:

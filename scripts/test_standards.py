@@ -151,6 +151,49 @@ class SelectTests(unittest.TestCase):
         self.assertIn("security", self.select("--base", "HEAD"))
 
 
+class ResolveTests(unittest.TestCase):
+    def resolve(self, *args: str, directory: Path = STANDARDS) -> subprocess.CompletedProcess[str]:
+        return run("resolve", *args, cwd=ROOT, directory=directory)
+
+    def test_spaces_hyphens_and_case_resolve_to_one_standard(self):
+        variants = (["github", "actions"], ["github-actions"], ["GitHub_Actions"], ["githubactions"], ["actions"])
+        for variant in variants:
+            with self.subTest(variant=variant):
+                result = self.resolve(*variant)
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertTrue(result.stdout.startswith("github-actions\t"), result.stdout)
+
+    def test_resolve_json_reports_single_standard(self):
+        names = {item["name"] for item in json.loads(run("resolve", "--json", "github", "actions", cwd=ROOT).stdout)}
+        self.assertEqual({"github-actions"}, names)
+
+    def test_unknown_name_fails_with_available_names(self):
+        result = self.resolve("no-such-standard-xyz")
+        self.assertEqual(2, result.returncode)
+        self.assertIn("github-actions", result.stderr)
+
+    def test_shared_token_fails_as_ambiguous(self):
+        WORK.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=WORK) as directory:
+            root = Path(directory)
+            for name in ("demo-alpha", "demo-beta"):
+                (root / f"{name}.md").write_text(
+                    "+++\n"
+                    f'name = "{name}"\n'
+                    'summary = "s"\n'
+                    "[[trigger]]\n"
+                    'paths = ["*.py"]\n'
+                    "[examples]\n"
+                    'match = ["app.py"]\n'
+                    "+++\n"
+                    "# Fixture\n\n"
+                    "## Code\n"
+                )
+            result = self.resolve("demo", directory=root)
+            self.assertEqual(2, result.returncode)
+            self.assertIn("several standards", result.stderr)
+
+
 class CheckTests(unittest.TestCase):
     def setUp(self):
         WORK.mkdir(parents=True, exist_ok=True)
