@@ -5,7 +5,7 @@ Junior stores conversation messages, agent history, and tool results in a durabl
 ## Find candidates
 
 1. Get `iso_utc` from `systemTime`. Use it as the exclusive end of the audit window. Subtract the requested duration, or seven 24-hour days by default, for the inclusive start.
-2. Call `listAgents` with `after` and `before` set to those UTC timestamps, `participating: true`, `roots_only: true`, `include_archived: true`, and `limit: 25`. Use the requester's conversations as the candidate pool. Honor any additional conversation scope from the request. For a repo-scoped audit, verify repository use from the confirmed jstack events.
+2. Call `listAgents` with `after` set to the start and `before` set to the end, `participating: true`, `roots_only: true`, `include_archived: true`, and `limit: 25`. Use the requester's conversations as the candidate pool. Honor any additional conversation scope from the request. For a repo-scoped audit, verify repository use from the confirmed jstack events. `listAgents` filters on last activity, so omit `before` when the window ends now; otherwise a conversation that stays active during the audit drops out of the candidate pool.
 3. Deduplicate by `conversation_id`. Skip the current audit, child agents as independent samples, and known test or eval conversations. If the result hits 25, use smaller, disjoint `after` and `before` ranges where useful. `listAgents` ranks the current team ahead of other results, so the last row is unsafe as a pagination cursor. Report any range you leave capped.
 
 ## Confirm Workspace use before reading for evidence
