@@ -5,9 +5,9 @@ The jstack Workspace loads jstack alongside Junior and the production app. Use t
 | Surface | What jstack uses |
 | --- | --- |
 | Hosted sandbox | Junior selects Vercel `node24`. A stock `node24` sandbox on 2026-12-01 ran Amazon Linux 2023 on `x86_64`, Node 24.22.3, Git 2.56.1, and `/usr/bin/python3` 3.9.25. |
-| jstack Python | Use `python3.11`. The production app's Headshot plugin declares `python3.11`. Installing that package in the stock sandbox provided CPython 3.11.18, which passed the jstack suite. The standards selector uses `tomllib`, which the stock Python 3.9 lacks. |
+| jstack Python | Use `python3.14`, the system package declared by the production app's Headshot plugin. Installing it in the stock sandbox provided CPython 3.14.10. Headshot uses a separate virtualenv. The standards selector uses `tomllib`, which the stock Python 3.9 lacks. |
 | GitHub Actions | The app's GitHub Actions Tools plugin supplies `gh actions-lock` and `zizmor`. Check for `prek` in the active sandbox before relying on it. |
-| Local Docker provider | Junior builds an Amazon Linux 2023 image with Node 24. The local image has a smaller tool inventory than a hosted app snapshot. Confirm or provision Python 3.11 before using the local image to qualify jstack. |
+| Local Docker provider | Junior builds an Amazon Linux 2023 image with Node 24. The local image has a smaller tool inventory than a hosted app snapshot. Confirm or provision Python 3.14 before using the local image to qualify jstack. |
 
 [Junior runtime selection](https://github.com/getsentry/junior/blob/main/packages/junior/src/chat/sandbox/snapshot/runtime.ts) · [Local runtime image](https://github.com/getsentry/junior/blob/main/packages/junior/src/chat/sandbox/docker/runtime-image.ts) · [App plugin manifests](https://github.com/getsentry/junior-prod/tree/main/app/plugins)
 
@@ -22,7 +22,9 @@ python3 --version
 scripts/verify
 ```
 
-`scripts/verify` prints the Python and Git versions it uses. It runs the contract checker, repository tests, and mdtool's embedded tests. The suite uses synthetic inputs and requires Git and Python 3.11. Review the staged diff for private content before publication. The index check rejects tracked dotenv files other than `.env.example` and recognized private-key headers. People reviewing the diff own the decision about whether the remaining content is public.
+`scripts/verify` prints the Python and Git versions it uses. The contract checker reads the current checkout. The test suites run offline with synthetic inputs, a disposable home directory, and isolated Git configuration. Use the wrapper when checking locally so fixture commits are independent of settings such as required signing and commit hooks. To prove the offline path, deny sandbox egress after the checkout and Python 3.14 are available, then run the wrapper.
+
+Review the staged diff for private content before publication. The index check rejects tracked dotenv files other than `.env.example` and recognized private-key headers. People reviewing the diff own the decision about whether the remaining content is public.
 
 ## Test how Junior applies jstack
 

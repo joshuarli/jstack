@@ -3,8 +3,33 @@ set -eu
 
 script_dir=$(dirname "$0")
 cd "$script_dir/.."
-python3.11 --version
+python3.14 --version
 git --version
-python3.11 scripts/check
-python3.11 -m unittest discover -s scripts
-python3.11 scripts/mdtool selftest
+python3.14 scripts/check
+
+mkdir -p .work/tmp
+test_home=$(mktemp -d "$PWD/.work/tmp/verify-home.XXXXXXXX")
+
+cleanup_home() {
+    rm -rf "$test_home" || printf 'verify: could not remove %s\n' "$test_home" >&2
+}
+
+interrupt() {
+    trap - 0 HUP INT TERM
+    cleanup_home
+    printf 'verify: interrupted. Rerun to start a fresh check.\n' >&2
+    kill -s "$1" "$$"
+}
+
+trap cleanup_home 0
+trap 'interrupt HUP' HUP
+trap 'interrupt INT' INT
+trap 'interrupt TERM' TERM
+
+run_fixtures() {
+    env -i PATH="$PATH" HOME="$test_home" LC_ALL=C TZ=UTC \
+        GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 python3.14 -I "$@"
+}
+
+run_fixtures -m unittest discover -s scripts
+run_fixtures scripts/mdtool selftest

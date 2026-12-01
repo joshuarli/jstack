@@ -54,9 +54,9 @@ Most skills are listed to the model and may be chosen from an ordinary request. 
 
 ## Coding standards
 
-`.agents/standards/<name>.md` holds coding standards and their selectors. `python3.11 scripts/standards check` validates them.
+`.agents/standards/<name>.md` holds coding standards and their selectors. `python3.14 scripts/standards check` validates them.
 
-Before reporting code changes done, run `python3.11 scripts/standards select --base BASE` in each changed repository. Use the jstack script from a sibling checkout. Apply selected `## Code` rules to the touched lines. The target repository's instructions win.
+Before reporting code changes done, run `python3.14 scripts/standards select --base BASE` in each changed repository. Use the jstack script from a sibling checkout. Apply selected `## Code` rules to the touched lines. The target repository's instructions win.
 
 For Markdown, MDX, or RST changes, run `scripts/mdtool check --since BASE` (from a sibling checkout, `../jstack/scripts/mdtool check --since BASE`) and fix new findings.
 
@@ -84,7 +84,7 @@ For Markdown, MDX, or RST changes, run `scripts/mdtool check --since BASE` (from
 
 ## Environment
 
-- Junior's [runtime profile](docs/junior-runtime.md) records the jstack Workspace tools and how to test them. Use `python3.11` for jstack checks. Confirm executables in the active sandbox.
+- Junior's [runtime profile](docs/junior-runtime.md) records the jstack Workspace tools and how to test them. Use `python3.14` for jstack checks. Confirm executables in the active sandbox.
 - Shipped CLIs are listed in `scripts/clis.list`, and `scripts/check` fails on an unlisted executable. `todo` stays out because the target repositories use GitHub issues.
 - Write POSIX `sh`, not zsh or bash extensions. Prefer Python when a command needs conditionals, loops, or parsing.
 - Use `rg` for search. Use `python3` and its standard library for JSON, CSV, TOML, and XML, and an existing project parser for YAML, instead of adding a parser or a tool. Use `gh` for GitHub.

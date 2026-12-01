@@ -179,8 +179,8 @@ The rule for a new CLI: it must be read-only or write only its own record, use t
 
 ## Checks
 
-Run `scripts/verify` after staging changes. It uses Python 3.11, the interpreter declared in the production app, and runs the contract checker, checker and selector tests, and mdtool CLI and embedded tests.
+Run `scripts/verify` after staging changes. It uses Python 3.14, the interpreter declared in the production app, and runs the contract checker, repository tests, and mdtool CLI and embedded tests.
 
-`scripts/standards` reads the Git state of the current directory. From a sibling checkout, run `python3.11 ../jstack/scripts/standards select --base BASE` to check the target repository's changes.
+`scripts/standards` reads the Git state of the current directory. From a sibling checkout, run `python3.14 ../jstack/scripts/standards select --base BASE` to check the target repository's changes.
 
 `scripts/check` prints one line per rule and `check: ok`, or `fail <rule> <file>:<line>` per failure and exits 1. The public-tree rule reads the Git index. The other rules check the working tree. Run the checker from a Git checkout. CI runs the contract checker, the checker and selector test files, and mdtool's embedded suite. The missing upstream mdtool CLI tests are adapted in `scripts/test_mdtool.py` and run by `scripts/verify`. At the pinned source revision the sync dry run should report no updates.

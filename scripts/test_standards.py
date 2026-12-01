@@ -2,6 +2,7 @@
 import importlib.machinery
 import importlib.util
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -34,8 +35,10 @@ class Repo:
         self.git("config", "user.email", "test@example.invalid")
         self.git("config", "user.name", "Test")
 
-    def git(self, *args: str) -> None:
-        subprocess.run(("git", *args), cwd=self.root, check=True, capture_output=True)
+    def git(self, *args: str) -> str:
+        return subprocess.run(
+            ("git", *args), cwd=self.root, check=True, capture_output=True, text=True
+        ).stdout
 
     def write(self, name: str, text: str) -> None:
         path = self.root / name
@@ -120,6 +123,14 @@ class SelectTests(unittest.TestCase):
     def test_tree_selects_by_path(self):
         self.assertIn("typescript", self.select("--tree"))
 
+    def test_actions_and_prek_select_their_respective_inputs(self):
+        self.repo.write(".github/workflows/ci.yml", "name: ci\n")
+        self.repo.write(".github/dependabot.yml", "version: 2\n")
+        self.repo.write(".pre-commit-config.yaml", "repos: []\n")
+        self.assertEqual({"github-actions", "prek", "python", "typescript"}, self.select("--tree"))
+        self.assertEqual({"github-actions"}, self.select("--", ".github/dependabot.yml"))
+        self.assertEqual({"prek"}, self.select("--", ".pre-commit-config.yaml"))
+
     def test_explicit_file_selects_whole_content(self):
         self.assertEqual({"typescript"}, self.select("src/app.ts"))
 
@@ -196,6 +207,43 @@ class CheckTests(unittest.TestCase):
             if line.strip() and not line.lstrip().startswith("#")
         }
         self.assertEqual(expected, {standard["name"] for standard in json.loads(result.stdout)})
+
+
+class SyncTests(unittest.TestCase):
+    def test_force_updates_adapted_standard_and_preserves_local_standard(self):
+        WORK.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=WORK) as directory:
+            root = Path(directory)
+            source = Repo(root / "usr")
+            prefix = "dotfiles/base/.agents"
+            source.write(f"{prefix}/skills/.keep", "")
+            source.write(f"{prefix}/standards/mirrored.md", "new upstream rule\n")
+            source.write(f"{prefix}/standards/prek.md", "upstream hook rule\n")
+            source.commit()
+
+            destination = Repo(root / "jstack")
+            destination.write("UPSTREAM", f"https://example.invalid/usr\n{source.git('rev-parse', 'HEAD')}")
+            destination.write("scripts/sync.list", "")
+            destination.write("scripts/standards.list", "adapt mirrored\nlocal prek\n")
+            destination.write(".agents/standards/mirrored.md", "old adapted rule\n")
+            destination.write(".agents/standards/prek.md", "jstack hook rule\n")
+            script = destination.root / "scripts/sync-from-usr"
+            shutil.copyfile(ROOT / "scripts/sync-from-usr", script)
+            mirrored = destination.root / ".agents/standards/mirrored.md"
+            local = destination.root / ".agents/standards/prek.md"
+
+            for options, expected in (
+                (("--force", "--dry-run"), "old adapted rule\n"),
+                (("--force",), "new upstream rule\n"),
+            ):
+                with self.subTest(options=options):
+                    result = subprocess.run(
+                        ("sh", str(script), *options, str(source.root)),
+                        cwd=destination.root, capture_output=True, text=True,
+                    )
+                    self.assertEqual(0, result.returncode, result.stderr)
+                    self.assertEqual(expected, mirrored.read_text(encoding="utf-8"))
+                    self.assertEqual("jstack hook rule\n", local.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

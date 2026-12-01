@@ -121,7 +121,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         prog="check",
         description="Check the Junior instruction repository contract.",
-        epilog="example: python3.11 scripts/check --root .work/tmp/checkout",
+        epilog="example: python3.14 scripts/check --root .work/tmp/checkout",
     )
     parser.add_argument("--version", action="version", version=f"check {VERSION}")
     parser.add_argument("--root", default=None, help="repository root to check")
