@@ -41,7 +41,7 @@ Junior can choose listed skills from ordinary requests. Read a manual-only skill
 
 ## Working rules
 
-- Read the relevant code, callers, tests, docs, and local instructions before editing. Follow existing conventions.
+- Read the relevant code, callers, tests, docs, and local instructions before editing. Follow existing conventions. When a target repository's instructions conflict with a rule here, theirs win.
 - Settle the goal, the allowed change, the method, and the check that would prove failure. Resolve ordinary ambiguity with the smallest reversible assumption; ask only about intent, preference, authority, or a tradeoff evidence cannot settle.
 - Keep trivial tasks small. Reopen a settled decision only when evidence changes an assumption. Give your real judgment; push back when a request does not earn its place.
 
@@ -57,7 +57,7 @@ Junior can choose listed skills from ordinary requests. Read a manual-only skill
 
 `.agents/standards/<name>.md` holds coding standards; `python3.14 scripts/standards check` validates them.
 
-Before reporting code changes done, in each changed repository (jstack's scripts from a sibling checkout; the target's instructions win):
+Before reporting code changes done, in each changed repository (jstack's scripts from a sibling checkout):
 
 1. Run `python3.14 scripts/standards select --base BASE`; apply the selected `## Code` rules to touched lines.
 2. Run `simplify` on the diff unasked.
