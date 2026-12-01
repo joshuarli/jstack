@@ -3,6 +3,7 @@ adapt   agent-first-cli
 keep    api-surface-and-module-boundaries
 adapt   architect
 adapt   audit-implicit-state-machine
+adapt   audit-jstack
 keep    audit-metrics
 keep    be-ambitious
 adapt   bench-pyramid

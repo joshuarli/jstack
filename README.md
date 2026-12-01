@@ -4,6 +4,8 @@ Joshua Li's jstack mode for Junior, Sentry's Slack agent. The runtime lives in `
 
 When Joshua invokes `$jstack`, Junior switches its Linux sandbox to a Workspace with `repos/jstack`, `repos/junior`, and `repos/junior-prod`. Junior loads the checkouts' repository instructions and skills. jstack supplies Joshua's working rules, skills, and coding standards derived from `joshuarli/usr`.
 
+Run `$audit-jstack` in the jstack Workspace to audit its instructions and review evidence from the past seven days of Junior conversations that used it. Use `$audit-jstack past 2h` for a shorter session audit. [Audit workflow](.agents/skills/audit-jstack/SKILL.md)
+
 See [Junior runtime and verification](docs/junior-runtime.md) for the Workspace toolchain, local development, hooks, and evals. Keep overlapping GitHub Actions and shell guidance in sync with the app's `diff-quality` references. Each copy serves readers independently. [Junior diff-quality references](https://github.com/getsentry/junior-prod/tree/main/app/skills/diff-quality/references)
 
 It is a personal configuration, not a distributable library. There is no license file.
@@ -48,16 +50,15 @@ The platform cuts the loaded text at 32 KiB. `scripts/check` enforces tighter li
 
 ## Classification
 
-The source has 77 skill directories. jstack ships 51 and drops 26. `kept` means the body is unchanged after frontmatter normalization. `adapted` means the body changed for the sandbox. `dropped` means the skill is absent.
+The source has 77 skill directories. jstack ships 52 and drops 25. `kept` means the body is unchanged after frontmatter normalization. `adapted` means the body changed for the sandbox. `dropped` means the skill is absent.
 
-### Dropped (26)
+### Dropped (25)
 
 | Skill | Reason |
 | --- | --- |
 | `accelerate` | Multi-lane campaign steering; the sandbox has no lanes. |
 | `agent-browser` | Name clash; Junior already ships this skill. |
 | `agent-desktop` | macOS GUI control; the sandbox is Linux and has no desktop. |
-| `audit-jstack` | Reads local session stores and dotfile tools. |
 | `burn-down-the-backlog` | Depends on orchestrate, sleep, and the todo queue. |
 | `campaign-winddown` | Codex closeout hook and lane worktrees. |
 | `cleanup` | Host disk-pressure sweeps and owned worktrees. |
@@ -81,13 +82,14 @@ The source has 77 skill directories. jstack ships 51 and drops 26. `kept` means 
 | `vacation` | Worktree housekeeping and lane state. |
 | `webmcp` | bctl browser sessions. |
 
-### Adapted (28)
+### Adapted (29)
 
 | Skill | Change |
 | --- | --- |
 | `agent-first-cli` | Replaced the design-cli home-path pointer with inline rules. |
 | `architect` | Removed the orchestrate link; child agents are briefed directly. |
 | `audit-implicit-state-machine` | Replaced todo-CLI references with GitHub issues. |
+| `audit-jstack` | Uses Junior conversation tools and verifies jstack Workspace use within a seven-day default window. |
 | `bench-pyramid` | Pointed the performance link at docs/performance.md. |
 | `benchmark-checklist` | Pointed the performance link at docs/performance.md. |
 | `blast-radius` | Removed the orchestrate link. |

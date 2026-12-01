@@ -8,9 +8,10 @@ jstack is public. Keep credentials, private source and config, internal data, an
 
 Read `.agents/skills/<name>/SKILL.md` when a person names a skill as `$<name>` or `/<name>`, even if it is manual-only. Each file is the procedure; its `references/` and `scripts/` resolve from its own directory.
 
-Most skills are listed to the model and may be chosen from an ordinary request. The manual-only skills below are not listed; read one only when a person names it or its outcome. A requested workflow may reuse another skill's documented procedure within its scope and authority.
+Junior can choose listed skills from ordinary requests. Read a manual-only skill when a person names it or its outcome. A requested workflow may reuse another skill's procedure within its scope and authority.
 
 - `audit-implicit-state-machine`: types that admit forbidden states.
+- `audit-jstack`: audit jstack instructions and Junior sessions.
 - `audit-metrics`: user-perceived quality needs a metric and a gate.
 - `be-ambitious`: deepen a task without widening it.
 - `bench-pyramid`: audit and restructure benchmarks.
