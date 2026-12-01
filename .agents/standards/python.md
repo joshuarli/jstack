@@ -15,7 +15,7 @@ skip = ["gen/api_pb2.py", "README.md", { path = "bin/run", text = "#!/bin/sh\n" 
 
 # Python
 
-Use the [versioned Python documentation](https://docs.python.org/3.13/) for runtime semantics and the living [typing specification](https://typing.python.org/en/latest/spec/index.html) for type contracts. These are design prescriptions for this standard, not blanket PEP 8 enforcement. The declared minimum interpreter remains the target even when the host is newer. Do not run a formatter or perform a cosmetic modernization sweep.
+Use the [versioned Python documentation](https://docs.python.org/3.13/) for runtime semantics and the living [typing specification](https://typing.python.org/en/latest/spec/index.html) for type contracts. These are design prescriptions for this standard, not blanket PEP 8 enforcement. The declared minimum interpreter remains the target even when the host is newer. Run the repository's configured formatter on touched files; do not perform a cosmetic modernization sweep.
 
 ## Code
 
@@ -48,7 +48,7 @@ Preserve signatures/keyword names, imports/re-exports, key presence, serializati
 - Choose a [dataclass](https://docs.python.org/3.13/library/dataclasses.html) for a real record whose boilerplate it can remove. Inspect generated equality/hash, representation, field order, constructor arguments, pattern matching, and pickle behavior. `frozen`, `slots`, and keyword-only fields change contracts; they are not universal defaults. Use `default_factory` for per-instance mutable values and never add `unsafe_hash` just to satisfy typing.
 - Use comprehensions for simple transformations, and ordinary loops for substantial branching, side effects, or resource handling. Preserve order, multiplicity, laziness, consumption, evaluation timing, and exception timing when changing loops, generators, sets, or dictionaries. Do not replace a readable loop just because a simplification lint prefers an expression.
 - Distinguish `None` from valid falsey values. Add `zip(strict=True)` only when equal lengths are an actual invariant; truncation may be deliberate. Preserve numeric precision and rounding, bytes/text distinctions, timezone assumptions, encodings, and newline behavior. `pathlib` is useful, but a mechanical path rewrite can change bytes-path, symlink, or error behavior.
-- Keep explicit imports and package boundaries. Preserve public re-exports, import-time side effects, and `__all__`. Do not sort imports automatically or move runtime dependencies behind `TYPE_CHECKING` solely to appease lint. Avoid global patching, hidden caches, and import-time I/O without a concrete existing responsibility.
+- Keep explicit imports and package boundaries. Preserve public re-exports, import-time side effects, and `__all__`. Sort imports only through the repository's configured formatter; do not move runtime dependencies behind `TYPE_CHECKING` solely to appease lint. Avoid global patching, hidden caches, and import-time I/O without a concrete existing responsibility.
 
 ### Failures and resource ownership
 
@@ -66,7 +66,7 @@ Preserve signatures/keyword names, imports/re-exports, key presence, serializati
 
 ### Tool policy
 
-Do not install, configure, or run formatters: no `ruff format`, Black, autopep8, YAPF, or equivalents, including check-only runs, editor actions, hooks, and aggregate commands that invoke them; run the permitted constituent checks instead. Do not stand in for a formatter with whitespace, quote, line-length, import-sorting, or reflow lints. Keep local layout without cosmetic churn.
+Run the repository's configured formatter on touched files, including its check-only, editor, hook, and aggregate invocations; do not install or configure a different formatter. Do not stand in for the formatter with whitespace, quote, line-length, import-sorting, or reflow lints. Keep local layout without cosmetic churn.
 
 Strictness protects types and behavior; it does not mean every rule. Do not enable Ruff `ALL`, blanket pedantic/style families, blanket mandatory docstrings, complexity quotas, or annotations on every local/private return. Do not use ty `--error=all` as a substitute for choosing its useful strict settings. Retain relevant existing correctness checks. Reject needless wrappers, temporary variables, casts, comments, and changed error messages introduced solely to satisfy a noisy lint.
 
@@ -211,10 +211,10 @@ Add narrowly selected domain-specific checks only when they catch a concrete mis
 
 ### Run and migrate
 
-1. Inspect actual commands, environment, pins, configs, and existing diagnostics. Resolve/pin the latest tools when migration is in scope. Do not run any formatter, format check, import sorter, editor formatting action, or aggregate task that invokes one. Use permitted constituent commands.
+1. Inspect actual commands, environment, pins, configs, and existing diagnostics. Resolve/pin the latest tools when migration is in scope. Run the repository's configured formatter, format check, and import sorter on touched files; use permitted constituent commands for the remaining checks.
 2. Merge profiles only when tooling migration is in scope. Run pinned `ty check` and `ruff check` for the relevant first-party paths through the established runner. For an existing uv project, `uv run ty check` and `uv run ruff check` are appropriate; other runners remain valid. For a narrow task lacking the tools or compatible floor, use applicable existing checks and report the blocked gate; do not add pins or raise the runtime floor. Inspect scripts for hidden formatting or automatic fixes first.
 3. Treat diagnostics as code/design work. Check public re-exports before removing imports; preserve runtime annotation imports, timezone/wire contracts, and resource/cancellation behavior. [Fix safety](https://docs.astral.sh/ruff/linter/#fix-safety) is a tool classification, not proof that a change is compatible. Apply only selected, understood lint fixes; no blanket unsafe fixes or `--add-noqa`.
-4. Retire replaced mypy/Pyright/Flake8/plugin plumbing only after required coverage is established. Remove obsolete formatter dependencies/configuration when tooling cleanup is in scope, without running them. Do not replace configuration by excluding the code that fails. Keep CI edits within an explicit CI request.
+4. Retire replaced mypy/Pyright/Flake8/plugin plumbing only after required coverage is established. Remove obsolete formatter dependencies/configuration when tooling cleanup is in scope, without running the removed formatters. Do not replace configuration by excluding the code that fails. Keep CI edits within an explicit CI request.
 5. Verify the changed contracts with narrow existing tests and minimum-version execution where needed. Reuse results while their inputs remain valid. Report actual versions, checks, justified exceptions, missing coverage, and unavailable checks; a static check is not a runtime test.
 
 ### Inspect

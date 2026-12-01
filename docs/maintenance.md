@@ -20,7 +20,7 @@ Keep overlapping GitHub Actions and shell guidance aligned when editing either s
 
 Review the staged diff for private content. The checker scans the Git index for tracked dotenv files other than `.env.example` and for recognized private-key headers. Reviewers decide whether the remaining material is public.
 
-Stage only your work. Commit each coherent change as `type(scope): subject`, with an imperative lowercase subject of at most 72 characters and no trailing period. Use `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`, or `revert`. Explain why in the body and mark contract changes with `!` or a `BREAKING CHANGE:` footer. Preserve each commit when merging. Skip formatters.
+Stage only your work. Commit each coherent change as `type(scope): subject`, with an imperative lowercase subject of at most 72 characters and no trailing period. Use `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`, or `revert`. Explain why in the body and mark contract changes with `!` or a `BREAKING CHANGE:` footer. Preserve each commit when merging. Run the repository's configured formatter on touched files.
 
 Open a draft PR unless asked otherwise. Confine GitHub posts to Joshua's repositories unless the person authorizes another repository. Junior lacks push access to jstack. In Junior, commit locally and attach a `git format-patch` file for the owner to apply with `git am`.
 
