@@ -64,10 +64,8 @@ output-format = "concise"
 Add these settings on top of the python standard's Ruff baseline. They replace its `preview` and `flake8-annotations` values.
 
 ```toml
-[tool.ruff]
-preview = true
-
 [tool.ruff.lint]
+preview = true
 extend-select = ["ANN", "PYI", "PGH003"]
 
 [tool.ruff.lint.flake8-annotations]
@@ -77,7 +75,7 @@ mypy-init-return = false
 allow-star-arg-any = false
 ```
 
-`preview` makes `PYI033` check `.py` files. The python standard's explicit `select` keeps preview from adding style and import-order rules.
+`preview` makes `PYI033` check `.py` files. Put it under `lint`, not `[tool.ruff]`, so that `ruff format` keeps its stable style in repos that use it. The python standard's explicit `select` keeps preview from adding style and import-order rules. With a broad selection such as `ALL`, also set `explicit-preview-rules = true` so that preview adds no preview-only rules.
 
 ### Migrate
 
