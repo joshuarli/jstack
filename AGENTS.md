@@ -53,13 +53,17 @@ Junior can choose listed skills from ordinary requests. Read a manual-only skill
 - Keep changes focused. Fix the cause, not the symptom. If a workaround is unavoidable, say what removes it in the reply.
 - No speculative abstractions, config knobs, or compatibility shims unless asked. Delete dead code instead of deprecating it. Fail loudly; do not add silent defaults.
 
-## Coding standards
+## Done gate
 
-`.agents/standards/<name>.md` holds coding standards and their selectors. `python3.14 scripts/standards check` validates them.
+`.agents/standards/<name>.md` holds coding standards; `python3.14 scripts/standards check` validates them.
 
-Before reporting code changes done, run `python3.14 scripts/standards select --base BASE` in each changed repository (jstack's script from a sibling checkout), apply the selected `## Code` rules to the touched lines, then run `simplify` on the diff unasked. The target repository's instructions win.
+Before reporting code changes done, in each changed repository (jstack's scripts from a sibling checkout; the target's instructions win):
 
-For Markdown, MDX, or RST changes, run `scripts/mdtool check --since BASE` (from a sibling checkout, `../jstack/scripts/mdtool check --since BASE`) and fix new findings.
+1. Run `python3.14 scripts/standards select --base BASE`; apply the selected `## Code` rules to touched lines.
+2. Run `simplify` on the diff unasked.
+3. Fix docs, skills, tests, and configs the diff made stale; do not widen.
+4. Run new or changed tests on the target CI's runtime version; name any no CI job runs.
+5. For Markdown, MDX, or RST changes, run `scripts/mdtool check --since BASE`; fix new findings.
 
 ## Tests and verification
 
@@ -68,7 +72,7 @@ For Markdown, MDX, or RST changes, run `scripts/mdtool check --since BASE` (from
 - Reproduce a bug with a minimal failing test, then fix the root cause and keep the test. Never weaken or delete a test to make it pass unless the test is wrong, and say so.
 - Verify with the narrowest check that proves the change, and reuse earlier evidence while code and environment are unchanged. Do not widen to a workspace build or the full suite without a named risk or a request.
 - Do not add or edit CI workflows while doing other work. "Fix CI" means reproduce locally, fix, push to the branch, retrigger with `gh`, and loop until green.
-- Surface every change to an API, type, schema, permission, invariant, or transaction boundary. Update code, tests, and docs together.
+- Surface every change to an API, type, schema, permission, invariant, or transaction boundary.
 
 ## Dependencies and performance
 
