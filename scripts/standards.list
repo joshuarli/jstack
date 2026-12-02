@@ -8,6 +8,7 @@ adapt os-boundaries
 adapt portability
 local prek
 keep  python
+local python-testing
 local python-typing
 adapt security
 keep  shell
