@@ -55,7 +55,9 @@
      "started_at": "2026-12-02T00:43:29Z",
      "completed_at": "2026-12-02T00:43:29Z"
     }
-   ]
+   ],
+   "run_id": 46781258758,
+   "run_url": "https://api.github.com/repos/getsentry/sentry/actions/runs/46781258758"
   },
   {
    "id": 143119915329,
@@ -199,7 +201,9 @@
      "started_at": "2026-12-02T00:45:38Z",
      "completed_at": "2026-12-02T00:45:38Z"
     }
-   ]
+   ],
+   "run_id": 46781258758,
+   "run_url": "https://api.github.com/repos/getsentry/sentry/actions/runs/46781258758"
   },
   {
    "id": 143119915346,
@@ -327,7 +331,9 @@
      "started_at": "2026-12-02T00:46:33Z",
      "completed_at": "2026-12-02T00:46:33Z"
     }
-   ]
+   ],
+   "run_id": 46781258758,
+   "run_url": "https://api.github.com/repos/getsentry/sentry/actions/runs/46781258758"
   },
   {
    "id": 143119915347,
@@ -439,7 +445,9 @@
      "started_at": "2026-12-02T00:44:16Z",
      "completed_at": "2026-12-02T00:44:16Z"
     }
-   ]
+   ],
+   "run_id": 46781258758,
+   "run_url": "https://api.github.com/repos/getsentry/sentry/actions/runs/46781258758"
   },
   {
    "id": 143119915359,
@@ -519,7 +527,9 @@
      "started_at": "2026-12-02T00:44:59Z",
      "completed_at": "2026-12-02T00:44:59Z"
     }
-   ]
+   ],
+   "run_id": 46781258758,
+   "run_url": "https://api.github.com/repos/getsentry/sentry/actions/runs/46781258758"
   },
   {
    "id": 143119915362,
@@ -599,7 +609,9 @@
      "started_at": "2026-12-02T00:46:29Z",
      "completed_at": "2026-12-02T00:46:29Z"
     }
-   ]
+   ],
+   "run_id": 46781258758,
+   "run_url": "https://api.github.com/repos/getsentry/sentry/actions/runs/46781258758"
   },
   {
    "id": 143119915363,
@@ -791,7 +803,9 @@
      "started_at": "2026-12-02T00:46:21Z",
      "completed_at": "2026-12-02T00:46:21Z"
     }
-   ]
+   ],
+   "run_id": 46781258758,
+   "run_url": "https://api.github.com/repos/getsentry/sentry/actions/runs/46781258758"
   },
   {
    "id": 143119915442,
@@ -879,7 +893,9 @@
      "started_at": "2026-12-02T00:46:52Z",
      "completed_at": "2026-12-02T00:46:53Z"
     }
-   ]
+   ],
+   "run_id": 46781258758,
+   "run_url": "https://api.github.com/repos/getsentry/sentry/actions/runs/46781258758"
   }
  ]
 }

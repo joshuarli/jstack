@@ -13,7 +13,10 @@
    "labels": [
     "ubuntu-24.04-arm"
    ],
-   "steps": []
+   "steps": [],
+   "id": 501,
+   "run_id": 900,
+   "run_url": "https://api.github.com/repos/example/repo/actions/runs/900"
   },
   {
    "name": "Backend",
@@ -27,7 +30,10 @@
    "labels": [
     "ubuntu-24.04-arm"
    ],
-   "steps": []
+   "steps": [],
+   "id": 502,
+   "run_id": 900,
+   "run_url": "https://api.github.com/repos/example/repo/actions/runs/900"
   }
  ]
 }

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import fnmatch
 import hashlib
 import json
 import math
@@ -20,6 +21,7 @@ import signal
 import subprocess
 import sys
 from datetime import datetime, timezone
+from collections.abc import Callable
 from pathlib import Path
 from typing import NotRequired, TypedDict
 
@@ -69,11 +71,14 @@ class AcceptedState(TypedDict):
 class RunRecord(TypedDict):
     run_id: str
     side: str
+    phase: str
+    state: str
+    observation: str
     evidence: JsonObject
     recorded_at: str
     branch: NotRequired[str | None]
     conclusion: NotRequired[str | None]
-    reattached_at: NotRequired[str]
+    refreshed_at: NotRequired[str]
 
 
 class ConfirmationRecord(TypedDict):
@@ -81,7 +86,15 @@ class ConfirmationRecord(TypedDict):
     metric: str
     kind: str
     registered_at: str
-    runs_seen: list[str]
+    samples_per_side: int
+
+
+class LineageRecord(TypedDict):
+    status: str
+    base: str
+    candidate: str
+    repo: str | None
+    detail: str | None
 
 
 class DecisionRecord(TypedDict):
@@ -104,6 +117,7 @@ class AttemptRecord(TypedDict):
     base_revision: str
     candidate_revision: str
     status: str
+    lineage: LineageRecord
     runs: list[RunRecord]
     created_at: str
     candidate_patch: NotRequired[str | None]
@@ -150,6 +164,12 @@ class CombinationRecord(TypedDict):
     branch: NotRequired[str | None]
     reason: NotRequired[str | None]
     resolved_at: NotRequired[str]
+    confirmed_by: NotRequired[ConfirmedBy]
+
+
+class ConfirmedBy(TypedDict):
+    experiment: str
+    attempt: int
 
 
 class CampaignRecord(TypedDict):
@@ -162,15 +182,23 @@ class CampaignRecord(TypedDict):
     combinations: list[CombinationRecord]
 
 
-SCHEMA = 1
-EVIDENCE_SCHEMA = 2
+SCHEMA = 2
+EVIDENCE_SCHEMA = 3
 BOOTSTRAP = 1000
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+RUN_URL_RE = re.compile(r"/repos/([^/]+/[^/]+)/actions/runs/([0-9]+)$")
 TERMINAL_OK = ("success", "skipped", "neutral")
 TERMINAL_BAD = ("failure", "cancelled", "timed_out", "canceled")
 TERMINAL = TERMINAL_OK + TERMINAL_BAD
 DESCRIPTORS = ("selection", "coverage", "balancer", "shards", "cache")
 FINAL = ("accepted", "not-selected")
+INELIGIBLE = ("rejected-stale", "invalid")
+CLOSED = FINAL + INELIGIBLE
+RECORDABLE = ("proposed", "measured", "confirming")
+SCREENABLE = ("proposed", "measured")
+RUN_STATES = ("pending", "complete", "failed")
+PHASES = ("screening", "confirmation")
+LINEAGE_STATES = ("verified", "unverified", "rejected")
 
 
 class CampaignError(Exception):
@@ -189,7 +217,10 @@ def parse_time(value: str) -> datetime:
     text = value.strip()
     if text.endswith("Z"):
         text = text[:-1] + "+00:00"
-    moment = datetime.fromisoformat(text)
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError as error:
+        raise CampaignError("invalid timestamp " + repr(value)) from error
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone.utc)
     return moment.astimezone(timezone.utc)
@@ -244,7 +275,11 @@ def write_json(path: Path, value: object) -> None:
 
 def check_record(value: JsonValue, path: Path) -> CampaignRecord:
     top = as_object(value, "record " + str(path))
-    if top.get("schema") != SCHEMA:
+    schema = top.get("schema")
+    if schema == 1:
+        raise CampaignError("record " + str(path) + " uses schema 1, which predates receipt-derived "
+                            "observation identity; start a new record with init")
+    if schema != SCHEMA:
         raise CampaignError("not a ci-campaign record: " + str(path))
     experiments = {}
     for name, item in as_object(top.get("experiments"), "record experiments").items():
@@ -311,10 +346,6 @@ def as_int(value: JsonValue, what: str) -> int:
     return value
 
 
-def opt_int(value: JsonValue) -> int | None:
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
-
-
 def as_str_list(value: JsonValue, what: str) -> list[str]:
     items = as_list(value, what)
     checked = []
@@ -331,11 +362,21 @@ def check_budget(value: JsonValue) -> BudgetState:
             "spent_runs": as_int(owner.get("spent_runs"), "budget.spent_runs")}
 
 
+def as_choice(value: JsonValue, choices: tuple[str, ...], what: str) -> str:
+    text = as_str(value, what)
+    if text not in choices:
+        raise CampaignError(what + " must be one of " + ", ".join(choices) + ", got " + text)
+    return text
+
+
 def check_run(value: JsonValue) -> RunRecord:
     owner = as_object(value, "run")
     run: RunRecord = {
         "run_id": as_str(owner.get("run_id"), "run.run_id"),
-        "side": as_str(owner.get("side"), "run.side"),
+        "side": as_choice(owner.get("side"), ("baseline", "candidate"), "run.side"),
+        "phase": as_choice(owner.get("phase"), PHASES, "run.phase"),
+        "state": as_choice(owner.get("state"), RUN_STATES, "run.state"),
+        "observation": as_str(owner.get("observation"), "run.observation"),
         "evidence": as_object(owner.get("evidence"), "run.evidence"),
         "recorded_at": as_str(owner.get("recorded_at"), "run.recorded_at"),
     }
@@ -345,9 +386,9 @@ def check_run(value: JsonValue) -> RunRecord:
     conclusion = owner.get("conclusion")
     if conclusion is not None:
         run["conclusion"] = as_str(conclusion, "run.conclusion")
-    reattached = owner.get("reattached_at")
-    if reattached is not None:
-        run["reattached_at"] = as_str(reattached, "run.reattached_at")
+    refreshed = owner.get("refreshed_at")
+    if refreshed is not None:
+        run["refreshed_at"] = as_str(refreshed, "run.refreshed_at")
     return run
 
 
@@ -392,7 +433,18 @@ def check_confirmation(value: JsonValue) -> ConfirmationRecord:
         "metric": as_str(owner.get("metric"), "confirmation.metric"),
         "kind": as_str(owner.get("kind"), "confirmation.kind"),
         "registered_at": as_str(owner.get("registered_at"), "confirmation.registered_at"),
-        "runs_seen": as_str_list(owner.get("runs_seen"), "confirmation.runs_seen"),
+        "samples_per_side": as_int(owner.get("samples_per_side"), "confirmation.samples_per_side"),
+    }
+
+
+def check_lineage_record(value: JsonValue) -> LineageRecord:
+    owner = as_object(value, "lineage")
+    return {
+        "status": as_choice(owner.get("status"), LINEAGE_STATES, "lineage.status"),
+        "base": as_str(owner.get("base"), "lineage.base"),
+        "candidate": as_str(owner.get("candidate"), "lineage.candidate"),
+        "repo": opt_str_field(owner, "repo"),
+        "detail": opt_str_field(owner, "detail"),
     }
 
 
@@ -404,6 +456,7 @@ def check_attempt(value: JsonValue) -> AttemptRecord:
         "base_revision": as_str(owner.get("base_revision"), "attempt.base_revision"),
         "candidate_revision": as_str(owner.get("candidate_revision"), "attempt.candidate_revision"),
         "status": as_str(owner.get("status"), "attempt.status"),
+        "lineage": check_lineage_record(owner.get("lineage")),
         "runs": [check_run(item) for item in as_list(owner.get("runs"), "attempt.runs")],
         "created_at": as_str(owner.get("created_at"), "attempt.created_at"),
     }
@@ -547,6 +600,13 @@ def check_combination(value: JsonValue) -> CombinationRecord:
     resolved = owner.get("resolved_at")
     if resolved is not None:
         combination["resolved_at"] = as_str(resolved, "combination.resolved_at")
+    confirmed = owner.get("confirmed_by")
+    if confirmed is not None:
+        confirmed_owner = as_object(confirmed, "combination.confirmed_by")
+        combination["confirmed_by"] = {
+            "experiment": as_str(confirmed_owner.get("experiment"), "confirmed_by.experiment"),
+            "attempt": as_int(confirmed_owner.get("attempt"), "confirmed_by.attempt"),
+        }
     return combination
 
 
@@ -565,132 +625,89 @@ def strip_volatile(value: JsonValue) -> JsonValue:
 
 
 def evidence_digest(evidence: JsonObject) -> str:
-    canonical = json.dumps(strip_volatile(evidence), sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(canonical.encode()).hexdigest()
+    return json_digest(strip_volatile(evidence))
 
 
-def provider_key(evidence: JsonValue) -> tuple[str, str] | None:
-    if not isinstance(evidence, dict):
-        return None
-    provider = evidence.get("provider")
-    if not isinstance(provider, dict):
-        return None
-    repo = provider.get("repo")
-    run_id = provider.get("run_id")
-    if not isinstance(repo, str) or not repo:
-        return None
-    if run_id is None or isinstance(run_id, bool):
-        return None
-    return (repo, str(run_id))
+def run_git(repo: str, *args: str) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, timeout=60, check=False)
+    except subprocess.TimeoutExpired as error:
+        raise CampaignError("git " + args[0] + " in " + repo + " timed out after 60s") from error
 
 
 def git_describe(repo: str, revision: str) -> str:
-    result = subprocess.run(
-        ["git", "-C", repo, "rev-parse", "--verify", revision + "^{commit}"],
-        capture_output=True, text=True, timeout=60, check=False,
-    )
+    result = run_git(repo, "rev-parse", "--verify", "--end-of-options", revision + "^{commit}")
     if result.returncode != 0:
         raise CampaignError("git cannot resolve " + revision + " in " + repo)
     return result.stdout.strip()
 
 
 def git_is_ancestor(repo: str, base: str, candidate: str) -> bool:
-    result = subprocess.run(
-        ["git", "-C", repo, "merge-base", "--is-ancestor", base, candidate],
-        capture_output=True, text=True, timeout=60, check=False,
-    )
+    result = run_git(repo, "merge-base", "--is-ancestor", "--end-of-options", base, candidate)
+    if result.returncode not in (0, 1):
+        raise CampaignError("git merge-base failed in " + repo + ": " + result.stderr.strip())
     return result.returncode == 0
 
 
-def check_lineage(repo: str | None, base: str, candidate: str) -> list[str]:
+def verify_lineage(repo: str | None, base: str, candidate: str) -> LineageRecord:
+    lineage: LineageRecord = {"status": "unverified", "base": base, "candidate": candidate,
+                              "repo": repo, "detail": None}
     if repo is None:
-        return []
+        lineage["detail"] = "proposed without --repo; ancestry was not checked"
+        return lineage
     try:
         git_describe(repo, base)
         git_describe(repo, candidate)
     except CampaignError as error:
-        return ["lineage unverifiable: " + str(error)]
+        lineage["detail"] = "lineage could not be checked: " + str(error)
+        return lineage
     if not git_is_ancestor(repo, base, candidate):
-        return ["candidate " + candidate + " is not a descendant of base " + base + " in " + repo]
+        lineage["status"] = "rejected"
+        lineage["detail"] = "candidate " + candidate + " is not a descendant of base " + base + " in " + repo
+        return lineage
+    lineage["status"] = "verified"
+    return lineage
+
+
+def lineage_problems(attempt: AttemptRecord) -> list[str]:
+    lineage = attempt["lineage"]
+    if lineage["status"] != "verified":
+        detail = lineage["detail"]
+        return ["lineage is " + lineage["status"] + (": " + detail if detail is not None else "")
+                + "; propose the candidate with --repo"]
+    if lineage["base"] != attempt["base_revision"] or lineage["candidate"] != attempt["candidate_revision"]:
+        return ["verified lineage names " + lineage["base"] + ".." + lineage["candidate"]
+                + ", not this attempt's revisions"]
     return []
 
 
-def descriptor_value(evidence: EvidenceRecord, field: str) -> JsonValue:
-    if field == "selection":
-        return evidence["selection"]
-    if field == "coverage":
-        return evidence["coverage"]
-    if field == "balancer":
-        return evidence["balancer"]
-    if field == "shards":
-        return evidence["shards"]
-    if field == "cache":
-        return evidence["cache"]
-    raise CampaignError("unknown treatment field: " + field)
-
-
-def evidence_problems(entry: ExperimentRecord, attempt: AttemptRecord, side: str,
-                       evidence: EvidenceRecord, label: str) -> list[str]:
+def binding_problems(entry: ExperimentRecord, attempt: AttemptRecord, side: str,
+                     evidence: EvidenceRecord, label: str) -> list[str]:
     problems: list[str] = []
     if side not in ("baseline", "candidate"):
-        problems.append("side must be baseline or candidate, got " + str(side))
+        return ["side must be baseline or candidate, got " + str(side)]
     expected = attempt["base_revision"] if side == "baseline" else attempt["candidate_revision"]
-    if evidence["scenario"] == "" or evidence["head"] == "":
-        problems.append(label + " is missing scenario or head revision")
+    if evidence["head"] != expected:
+        problems.append(label + " identifies " + evidence["head"]
+                        + " which cannot certify " + side + " revision " + expected)
     if evidence["scenario"] != entry["scenario"]:
         problems.append(label + " scenario " + evidence["scenario"]
-                        + " does not match experiment scenario " + str(entry["scenario"]))
+                        + " does not match experiment scenario " + entry["scenario"])
     contract = entry.get("contract_digest")
     if contract is None or contract == "":
         problems.append("experiment has no contract digest registered")
     elif evidence["contract_digest"] != contract:
         problems.append(label + " contract " + str(evidence["contract_digest"])
-                        + " does not match experiment contract " + str(contract))
-    if evidence["runner_class"] is None:
-        problems.append(label + " is missing runner_class")
-    if evidence["head"] != expected:
-        problems.append(label + " identifies " + evidence["head"]
-                        + " which cannot certify " + side + " revision " + str(expected))
-    if evidence["provider"]["repo"] == "" or evidence["provider"]["run_id"] == "":
-        problems.append(label + " is missing provider repo and run identity")
-    wall = evidence["wall_s"]
-    if wall is None or wall < 0:
-        problems.append(label + " wall_s is not a nonnegative duration")
-    if evidence["complete_run"] is not True:
-        problems.append(label + " is not a complete run")
+                        + " does not match experiment contract " + contract)
     return problems
 
 
-def identity_problems(attempt: AttemptRecord,
-                      runs: list[tuple[str, str, JsonObject, EvidenceRecord]]) -> list[str]:
-    problems: list[str] = []
-    runners = {proven["runner_class"] for _, _, _, proven in runs}
-    if len(runners) > 1:
-        problems.append("runs span runner classes: " + ", ".join(sorted(str(item) for item in runners)))
-    treatments = attempt.get("treatments")
-    allowed = set(treatments) if treatments is not None else set()
-    for field in DESCRIPTORS:
-        values = {json.dumps(descriptor_value(proven, field), sort_keys=True) for _, _, _, proven in runs}
-        if len(values) > 1 and field not in allowed:
-            problems.append("runs span " + field + "; declare it with --treatment or keep it fixed")
-    digests: dict[str, str] = {}
-    for label, _, raw, _ in runs:
-        digest = evidence_digest(raw)
-        if digest in digests:
-            problems.append("duplicate provider evidence under " + label + " and " + digests[digest])
-        else:
-            digests[digest] = label
-    keys: dict[tuple[str, str], str] = {}
-    for label, _, raw, _ in runs:
-        key = provider_key(raw)
-        if key is None:
-            continue
-        if key in keys:
-            problems.append("conflicting evidence for provider run " + key[1] + " under "
-                            + label + " and " + keys[key])
-        else:
-            keys[key] = label
-    return problems
+def run_state(evidence: EvidenceRecord) -> str:
+    if evidence["failed"]:
+        return "failed"
+    if evidence["unobserved"]:
+        return "pending"
+    return "complete"
 
 
 def describe_policy(plan: str, options: argparse.Namespace) -> JsonObject:
@@ -703,6 +720,12 @@ def describe_policy(plan: str, options: argparse.Namespace) -> JsonObject:
         "improvement_abs": options.improvement_abs,
         "equivalence_rel": options.equivalence_rel,
     }
+
+
+def confirmation_policy(options: argparse.Namespace, samples_per_side: int) -> JsonObject:
+    policy = describe_policy("confirmation", options)
+    policy["samples_per_side"] = samples_per_side
+    return policy
 
 
 def policy_digest(policy: JsonObject) -> str:
@@ -826,7 +849,7 @@ def command_add_experiment(options: argparse.Namespace) -> int:
 
 def open_attempts_on_branch(entry: ExperimentRecord, branch: str) -> list[int]:
     return [item["attempt"] for item in entry["attempts"]
-            if item["status"] not in FINAL + ("rejected-stale", "invalid",)
+            if item["status"] not in CLOSED
             and any(run.get("branch") == branch for run in item["runs"])]
 
 
@@ -834,17 +857,16 @@ def command_set_branch(options: argparse.Namespace) -> int:
     path = Path(options.record)
     record = load_record(path)
     entry = get_experiment(record, options.experiment)
-    if options.frozen not in ("true", "false"):
-        raise CampaignError("--frozen must be true or false")
     base = require_sha(options.base, "--base")
     head = require_sha(options.head, "--head")
     previous = entry["branches"].get(options.name)
-    if previous is not None and previous["frozen"] and (previous["base"] != base or previous["head"] != head):
+    moved = previous is not None and (previous["base"] != base or previous["head"] != head)
+    if previous is not None and previous["frozen"] and moved:
         print("ci-campaign: branch " + options.name + " is frozen at "
               + previous["base"][:12] + ".." + previous["head"][:12]
               + "; unfreeze or record a new branch instead", file=sys.stderr)
         return 1
-    if previous is not None and (previous["base"] != base or previous["head"] != head):
+    if previous is not None and moved:
         blocking = open_attempts_on_branch(entry, options.name)
         if blocking:
             print("ci-campaign: branch " + options.name + " moved while attempts "
@@ -852,28 +874,31 @@ def command_set_branch(options: argparse.Namespace) -> int:
                   + " are open; wait for finalization or record a new branch", file=sys.stderr)
             return 1
     history: list[HistoryEntry] = list(previous["history"]) if previous is not None else []
-    if previous is not None and (previous["base"] != base or previous["head"] != head):
+    if previous is not None and moved:
         history = history + [{"base": previous["base"], "head": previous["head"]}]
-    branch: BranchRecord = {
-        "base": base,
-        "head": head,
-        "frozen": options.frozen == "true",
-        "history": history,
-    }
-    if options.repo_url is not None or options.pr is not None or options.parent is not None:
-        pull: BranchPullRequest = {}
-        if options.repo_url is not None:
-            pull["repo"] = options.repo_url
-        if options.pr is not None:
-            pull["number"] = options.pr
-        if options.parent is not None:
-            pull["parent"] = options.parent
-        if options.merge_revision is not None:
-            pull["merge_revision"] = require_sha(options.merge_revision, "--merge-revision")
-        if options.stack_trunk is not None:
-            pull["stack_trunk"] = options.stack_trunk
+    if options.frozen is not None:
+        frozen = options.frozen == "true"
+    else:
+        frozen = previous["frozen"] if previous is not None else False
+    branch: BranchRecord = {"base": base, "head": head, "frozen": frozen, "history": history}
+    pull: BranchPullRequest = {}
+    kept = previous.get("pull_request") if previous is not None and not options.clear_pull_request else None
+    if kept is not None:
+        pull = kept.copy()
+    if options.repo_url is not None:
+        pull["repo"] = options.repo_url
+    if options.pr is not None:
+        pull["number"] = options.pr
+    if options.parent is not None:
+        pull["parent"] = options.parent
+    if options.merge_revision is not None:
+        pull["merge_revision"] = require_sha(options.merge_revision, "--merge-revision")
+    if options.stack_trunk is not None:
+        pull["stack_trunk"] = options.stack_trunk
+    if options.stack_registered is not None:
         pull["stack_registered"] = {"true": True, "false": False, "unknown": None}[options.stack_registered]
         pull["native_chain"] = options.stack_registered == "unknown"
+    if pull:
         branch["pull_request"] = pull
     entry["branches"][options.name] = branch
     save_record(path, record)
@@ -892,28 +917,30 @@ def command_propose(options: argparse.Namespace) -> int:
     candidate = require_sha(options.candidate_rev, "--candidate-rev")
     base = require_sha(options.base_rev, "--base-rev")
     accepted = entry["accepted"]["revision"]
-    lineage = check_lineage(options.repo, base, candidate)
-    if (base != accepted and not options.as_branch) or lineage:
-        if base != accepted and not options.as_branch:
-            reason = ("base " + base + " is not the accepted revision " + accepted
-                      + "; rebase the candidate onto " + accepted
-                      + " and propose the new revision, or evaluate it with --as-branch")
-            if lineage and options.repo:
-                reason += "; " + "; ".join(lineage)
-        else:
-            reason = "; ".join(lineage)
-        attempt: AttemptRecord = {
+    lineage = verify_lineage(options.repo, base, candidate)
+    stale_base = base != accepted and not options.as_branch
+    if stale_base or lineage["status"] == "rejected":
+        reasons: list[str] = []
+        if stale_base:
+            reasons.append("base " + base + " is not the accepted revision " + accepted
+                           + "; rebase the candidate onto " + accepted
+                           + " and propose the new revision, or evaluate it with --as-branch")
+        if lineage["status"] == "rejected" and lineage["detail"] is not None:
+            reasons.append(lineage["detail"])
+        reason = "; ".join(reasons)
+        rejected: AttemptRecord = {
             "attempt": next_attempt(entry),
             "hypothesis": options.hypothesis or entry["hypothesis"],
             "base_revision": base,
             "candidate_revision": candidate,
             "candidate_patch": options.patch,
             "status": "rejected-stale",
+            "lineage": lineage,
             "reason": reason,
             "runs": [],
             "created_at": utc_now(),
         }
-        entry["attempts"].append(attempt)
+        entry["attempts"].append(rejected)
         save_record(path, record)
         print("ci-campaign: stale proposal: " + reason, file=sys.stderr)
         return 1
@@ -945,9 +972,7 @@ def command_propose(options: argparse.Namespace) -> int:
         inherited_stack = entry.get("stack")
         if inherited_stack is not None:
             branched_experiment["stack"] = inherited_stack
-        record["experiments"][options.as_branch] = branched_experiment
-        branched = record["experiments"][options.as_branch]
-        branched_attempt: AttemptRecord = {
+        branched_experiment["attempts"].append({
             "attempt": 1,
             "hypothesis": options.hypothesis or entry["hypothesis"],
             "base_revision": base,
@@ -955,11 +980,12 @@ def command_propose(options: argparse.Namespace) -> int:
             "candidate_patch": options.patch,
             "treatments": options.treatment or [],
             "status": "proposed",
+            "lineage": lineage,
             "reason": "independent branch of " + options.experiment,
             "runs": [],
             "created_at": utc_now(),
-        }
-        branched["attempts"].append(branched_attempt)
+        })
+        record["experiments"][options.as_branch] = branched_experiment
         save_record(path, record)
         print(options.as_branch + ":1")
         return 0
@@ -971,6 +997,7 @@ def command_propose(options: argparse.Namespace) -> int:
         "candidate_patch": options.patch,
         "treatments": options.treatment or [],
         "status": "proposed",
+        "lineage": lineage,
         "reason": None,
         "runs": [],
         "created_at": utc_now(),
@@ -981,6 +1008,13 @@ def command_propose(options: argparse.Namespace) -> int:
     return 0
 
 
+def find_attempt(entry: ExperimentRecord, number: int) -> AttemptRecord:
+    for item in entry["attempts"]:
+        if item["attempt"] == number:
+            return item
+    raise CampaignError("unknown attempt: " + str(number))
+
+
 def find_run(attempt: AttemptRecord, run_id: str) -> RunRecord | None:
     for run in attempt["runs"]:
         if run["run_id"] == run_id:
@@ -988,63 +1022,82 @@ def find_run(attempt: AttemptRecord, run_id: str) -> RunRecord | None:
     return None
 
 
+def closed_message(attempt: AttemptRecord, action: str) -> str:
+    reason = attempt.get("reason")
+    return ("ci-campaign: attempt " + str(attempt["attempt"]) + " is " + attempt["status"]
+            + (" (" + reason + ")" if reason is not None else "") + "; it " + action + "; propose a new attempt instead")
+
+
+def print_invalid(problems: list[str]) -> int:
+    print(json.dumps({"result": "invalid", "problems": problems}, indent=2))
+    return 1
+
+
 def command_record_run(options: argparse.Namespace) -> int:
     path = Path(options.record)
     record = load_record(path)
     entry = get_experiment(record, options.experiment)
-    matches = [item for item in entry["attempts"] if item["attempt"] == options.attempt]
-    if not matches:
-        raise CampaignError("unknown attempt: " + str(options.attempt))
-    attempt = matches[0]
-    if attempt["status"] in FINAL:
-        print("ci-campaign: attempt " + str(attempt["attempt"]) + " is finalized as "
-              + attempt["status"] + "; record a new attempt instead", file=sys.stderr)
+    attempt = find_attempt(entry, options.attempt)
+    if attempt["status"] not in RECORDABLE:
+        print(closed_message(attempt, "accepts no runs"), file=sys.stderr)
         return 1
-    if options.branch:
-        branch = entry["branches"].get(options.branch)
-        if branch is None:
-            raise CampaignError("unknown branch: " + options.branch)
+    if options.branch and options.branch not in entry["branches"]:
+        raise CampaignError("unknown branch: " + options.branch)
+    raw = load_json(Path(options.evidence))
+    try:
+        evidence = check_evidence(raw, options.run_id)
+    except CampaignError as error:
+        return print_invalid([str(error)])
+    stored_evidence = as_object(raw, options.run_id + " evidence")
     existing = find_run(attempt, options.run_id)
     if existing is not None and existing["side"] != options.side:
-        print(json.dumps({"result": "invalid", "problems": [
-            "run " + options.run_id + " was recorded as " + existing["side"]
-            + "; a side change requires a new attempt"]}, indent=2))
-        return 1
-    try:
-        evidence = check_evidence(load_json(Path(options.evidence)), options.run_id)
-    except CampaignError as error:
-        print(json.dumps({"result": "invalid", "problems": [str(error)]}, indent=2))
-        return 1
-    stored_evidence = as_object(load_json(Path(options.evidence)), options.run_id + " evidence")
-    new_key = (evidence["provider"]["repo"], evidence["provider"]["run_id"])
-    problems = evidence_problems(entry, attempt, options.side, evidence, options.run_id)
+        return print_invalid(["run " + options.run_id + " was recorded as " + existing["side"]
+                              + "; a side change requires a new attempt"])
+    problems = binding_problems(entry, attempt, options.side, evidence, options.run_id)
     if problems:
-        print(json.dumps({"result": "invalid", "problems": problems}, indent=2))
-        return 1
+        return print_invalid(problems)
+    observation = observation_key(evidence["provider"])
+    state = run_state(evidence)
     for run in attempt["runs"]:
-        if run["run_id"] == options.run_id:
-            continue
-        if provider_key(run["evidence"]) == new_key:
-            if evidence_digest(run["evidence"]) == evidence_digest(stored_evidence):
-                print(json.dumps({"result": "invalid", "problems": [
-                    "duplicate provider evidence already recorded as " + run["run_id"]]}, indent=2))
-                return 1
-            print(json.dumps({"result": "invalid", "problems": [
-                "conflicting evidence for provider run " + new_key[1]
-                + ", already recorded as " + run["run_id"]]}, indent=2))
-            return 1
-    existing = find_run(attempt, options.run_id)
+        if run is not existing and run["observation"] == observation:
+            return print_invalid(["provider execution " + observation + " is already recorded as " + run["run_id"]])
     if existing is not None:
+        if existing["observation"] != observation:
+            return print_invalid(["run " + options.run_id + " is provider execution " + existing["observation"]
+                                  + "; a refresh cannot turn it into " + observation])
+        if evidence_digest(existing["evidence"]) == evidence_digest(stored_evidence):
+            print(options.run_id + " unchanged (" + existing["state"] + ", " + existing["phase"] + ")")
+            return 0
+        settled = existing["state"] == "failed" or (
+            existing["state"] == "complete"
+            and not sample_problems(options.run_id, check_evidence(existing["evidence"], options.run_id)))
+        if settled:
+            return print_invalid(["run " + options.run_id + " is " + existing["state"]
+                                  + "; its evidence is fixed once settled"])
         existing["evidence"] = stored_evidence
-        existing["branch"] = options.branch
-        existing["conclusion"] = options.conclusion
-        existing["reattached_at"] = utc_now_us()
+        existing["state"] = state
+        existing["refreshed_at"] = utc_now_us()
+        if options.branch:
+            existing["branch"] = options.branch
+        if options.conclusion:
+            existing["conclusion"] = options.conclusion
         save_record(path, record)
-        print(options.run_id + " reattached")
+        print(options.run_id + " refreshed (" + state + ", " + existing["phase"] + ")")
         return 0
+    phase = "confirmation" if attempt["status"] == "confirming" else "screening"
+    confirmation = attempt.get("confirmation")
+    if phase == "confirmation" and confirmation is not None:
+        executed = parse_time(evidence["provider"]["created_at"])
+        if executed <= parse_time(confirmation["registered_at"]):
+            return print_invalid([options.run_id + " executed at " + evidence["provider"]["created_at"]
+                                  + ", before confirmation was registered at " + confirmation["registered_at"]
+                                  + "; confirmation counts only executions dispatched after registration"])
     recorded: RunRecord = {
         "run_id": options.run_id,
         "side": options.side,
+        "phase": phase,
+        "state": state,
+        "observation": observation,
         "evidence": stored_evidence,
         "branch": options.branch,
         "conclusion": options.conclusion,
@@ -1055,7 +1108,7 @@ def command_record_run(options: argparse.Namespace) -> int:
         attempt["status"] = "measured"
     entry["budget"]["spent_runs"] = entry["budget"]["spent_runs"] + 1
     save_record(path, record)
-    print(options.run_id + " recorded")
+    print(options.run_id + " recorded (" + state + ", " + phase + ")")
     return 0
 
 
@@ -1077,7 +1130,8 @@ def metric_values(runs: list[tuple[RunRecord, EvidenceRecord]], side: str, metri
 
 
 def attempt_evidence_digest(attempt: AttemptRecord) -> str:
-    rows = sorted((run["run_id"], run["side"], evidence_digest(run["evidence"])) for run in attempt["runs"])
+    rows = sorted((run["run_id"], run["side"], run["phase"], run["state"], run["observation"],
+                   evidence_digest(run["evidence"])) for run in attempt["runs"])
     return hashlib.sha256(json.dumps(rows).encode()).hexdigest()
 
 
@@ -1085,98 +1139,117 @@ def stored_decision_exit(decision: DecisionRecord) -> int:
     return 1 if decision["result"] == "invalid" else 0
 
 
-def run_last_seen(run: RunRecord) -> str:
-    reattached = run.get("reattached_at")
-    if reattached is not None and reattached > run["recorded_at"]:
-        return reattached
-    return run["recorded_at"]
+def confirmation_runs(attempt: AttemptRecord, samples_per_side: int) -> tuple[list[RunRecord], list[str]]:
+    chosen: list[RunRecord] = []
+    short: list[str] = []
+    for side in ("baseline", "candidate"):
+        runs = [run for run in attempt["runs"] if run["phase"] == "confirmation" and run["side"] == side]
+        if len(runs) < samples_per_side:
+            short.append(side + " has " + str(len(runs)) + " of " + str(samples_per_side))
+        chosen.extend(runs[:samples_per_side])
+    return chosen, short
+
+
+def store_invalid(path: Path, record: CampaignRecord, attempt: AttemptRecord, plan: str,
+                  policy: str, problems: list[str]) -> int:
+    attempt["decision"] = {
+        "plan": plan,
+        "result": "invalid",
+        "problems": problems,
+        "policy_digest": policy,
+        "decided_at": utc_now(),
+    }
+    save_record(path, record)
+    return print_invalid(problems)
 
 
 def command_decide(options: argparse.Namespace) -> int:
     path = Path(options.record)
     record = load_record(path)
     entry = get_experiment(record, options.experiment)
-    matches = [item for item in entry["attempts"] if item["attempt"] == options.attempt]
-    if not matches:
-        raise CampaignError("unknown attempt: " + str(options.attempt))
-    attempt = matches[0]
+    attempt = find_attempt(entry, options.attempt)
     if options.improvement_rel < 0 or options.improvement_abs < 0 or options.equivalence_rel < 0:
         raise CampaignError("thresholds must be nonnegative")
     if not options.metric:
         raise CampaignError("--metric must name a metric")
-    policy = policy_digest(describe_policy(options.plan, options))
+    status = attempt["status"]
+    confirmation = attempt.get("confirmation")
+    if options.plan == "confirmation" and confirmation is not None:
+        policy = policy_digest(confirmation_policy(options, confirmation["samples_per_side"]))
+    else:
+        policy = policy_digest(describe_policy(options.plan, options))
     evidence = attempt_evidence_digest(attempt)
     stored = attempt.get("decision")
-    if attempt["status"] in FINAL and stored is not None:
-        if stored.get("evidence_digest") == evidence and stored.get("policy_digest") == policy:
+    if status in INELIGIBLE:
+        print(closed_message(attempt, "is ineligible for decisions"), file=sys.stderr)
+        return 1
+    if status in FINAL or (status == "selected" and options.plan == "screening"):
+        if (stored is not None and stored["plan"] == options.plan
+                and stored.get("evidence_digest") == evidence and stored.get("policy_digest") == policy):
             print(json.dumps({"result": stored["result"], "detail": stored.get("detail")}, indent=2))
             return stored_decision_exit(stored)
-        print("ci-campaign: evidence or policy changed after finalization as "
-              + stored.get("result", "unknown") + "; record a new attempt instead", file=sys.stderr)
+        print("ci-campaign: attempt " + str(attempt["attempt"]) + " is " + status
+              + "; its " + options.plan + " decision is settled and evidence or policy differ; "
+              "propose a new attempt instead", file=sys.stderr)
         return 1
+    if options.plan == "screening" and status not in SCREENABLE:
+        print("ci-campaign: attempt " + str(attempt["attempt"]) + " is " + status
+              + "; screening is closed", file=sys.stderr)
+        return 1
+    if options.plan == "confirmation" and (status != "confirming" or confirmation is None):
+        print("ci-campaign: attempt " + str(attempt["attempt"]) + " is " + status
+              + "; confirmation requires register-confirmation first", file=sys.stderr)
+        return 1
+    if options.plan == "confirmation" and confirmation is not None:
+        if confirmation["policy_digest"] != policy:
+            return store_invalid(path, record, attempt, options.plan, policy, [
+                "confirmation policy differs from the registered plan; decide with the registered policy"])
+        active, short = confirmation_runs(attempt, confirmation["samples_per_side"])
+        if short:
+            print(json.dumps({"result": "pending",
+                              "reason": "the registered plan needs more confirmation runs: " + "; ".join(short)},
+                             indent=2))
+            return 0
+    else:
+        active = [run for run in attempt["runs"] if run["phase"] == "screening"]
+    pending = [run["run_id"] for run in active if run["state"] == "pending"]
+    if pending:
+        print(json.dumps({"result": "pending", "pending": pending}, indent=2))
+        return 0
     problems: list[str] = []
     checked: list[tuple[RunRecord, EvidenceRecord]] = []
-    for run in attempt["runs"]:
+    for run in active:
         try:
-            checked.append((run, check_evidence(run["evidence"], run["run_id"])))
+            proven = check_evidence(run["evidence"], run["run_id"])
         except CampaignError as error:
             problems.append(str(error))
-    active = checked
+            continue
+        checked.append((run, proven))
+        problems.extend(sample_problems(run["run_id"], proven))
+        problems.extend(binding_problems(entry, attempt, run["side"], proven, run["run_id"]))
+    baselines = [(run["run_id"], proven) for run, proven in checked if run["side"] == "baseline"]
+    candidates = [(run["run_id"], proven) for run, proven in checked if run["side"] == "candidate"]
+    allowed = set(attempt.get("treatments") or [])
+    problems.extend(message for _, message in comparable_problems(baselines, candidates, allowed))
     if options.plan == "confirmation":
-        confirmation = attempt.get("confirmation")
-        if attempt["status"] != "confirming" or confirmation is None:
-            problems.append("confirmation requires a registered confirmation plan; run register-confirmation first")
-        elif confirmation["policy_digest"] != policy:
-            problems.append("confirmation policy changed since registration; register a new confirmation")
-        else:
-            fresh = [(run, proven) for run, proven in checked
-                     if run_last_seen(run) > confirmation["registered_at"]]
-            fresh_sides = {run["side"] for run, _ in fresh}
-            if "baseline" not in fresh_sides or "candidate" not in fresh_sides:
-                problems.append("confirmation requires fresh observations recorded after registration; "
-                                "only screening evidence is present")
-            else:
-                active = fresh
-    triples = [(run["run_id"], run["side"], run["evidence"], proven) for run, proven in active]
-    problems.extend(identity_problems(attempt, triples))
-    for run, proven in active:
-        problems.extend(evidence_problems(entry, attempt, run["side"], proven, run["run_id"]))
+        problems.extend(lineage_problems(attempt))
     if problems:
-        rejected: DecisionRecord = {
-            "plan": options.plan,
-            "result": "invalid",
-            "problems": problems,
-            "policy_digest": policy,
-            "decided_at": utc_now(),
-        }
-        attempt["decision"] = rejected
-        save_record(path, record)
-        print(json.dumps({"result": "invalid", "problems": problems}, indent=2))
-        return 1
-    baseline, baseline_problems = metric_values(active, "baseline", options.metric)
-    candidate, candidate_problems = metric_values(active, "candidate", options.metric)
-    metric_problems = baseline_problems + candidate_problems
-    if metric_problems:
-        flawed: DecisionRecord = {
-            "plan": options.plan,
-            "result": "invalid",
-            "problems": metric_problems,
-            "policy_digest": policy,
-            "decided_at": utc_now(),
-        }
-        attempt["decision"] = flawed
-        save_record(path, record)
-        print(json.dumps({"result": "invalid", "problems": metric_problems}, indent=2))
-        return 1
+        return store_invalid(path, record, attempt, options.plan, policy, problems)
+    baseline, baseline_problems = metric_values(checked, "baseline", options.metric)
+    candidate, candidate_problems = metric_values(checked, "candidate", options.metric)
+    if baseline_problems or candidate_problems:
+        return store_invalid(path, record, attempt, options.plan, policy, baseline_problems + candidate_problems)
+    if not baseline or not candidate:
+        return store_invalid(path, record, attempt, options.plan, policy,
+                             ["each side needs at least one complete sample"])
     if options.kind == "wall_time" and (len(baseline) < 3 or len(candidate) < 3):
-        thin: DecisionRecord = {
+        attempt["decision"] = {
             "plan": options.plan,
             "result": "inconclusive",
             "problems": ["fewer than 3 samples per side for wall_time"],
             "policy_digest": policy,
             "decided_at": utc_now(),
         }
-        attempt["decision"] = thin
         if attempt["status"] == "proposed":
             attempt["status"] = "measured"
         save_record(path, record)
@@ -1185,44 +1258,44 @@ def command_decide(options: argparse.Namespace) -> int:
     base_median = median(baseline)
     threshold = max(abs(base_median) * options.improvement_rel, options.improvement_abs)
     equivalent_within = max(abs(base_median) * options.equivalence_rel, 0.0)
-    seed = int(hashlib.sha256(" ".join(sorted(run["run_id"] for run, _ in active)).encode()).hexdigest()[:16], 16)
+    seed = int(hashlib.sha256(" ".join(sorted(run["observation"] for run, _ in checked)).encode()).hexdigest()[:16], 16)
     result, detail = decide_samples(
         baseline, candidate, options.direction, threshold, equivalent_within, seed, options.kind
     )
-    unrecorded: set[str] = set()
-    for _, _, _, proven in triples:
-        for field in DESCRIPTORS:
-            if descriptor_value(proven, field) is None:
-                unrecorded.add(field)
+    unrecorded = sorted({field for _, proven in checked for field in DESCRIPTORS
+                         if descriptor_value(proven, field) is None})
     decision: DecisionRecord = {
         "plan": options.plan,
         "result": result,
         "metric": options.metric,
         "kind": options.kind,
         "detail": detail,
-        "unrecorded_descriptors": sorted(unrecorded),
+        "unrecorded_descriptors": unrecorded,
         "evidence_digest": evidence,
         "policy_digest": policy,
         "decided_at": utc_now(),
     }
     attempt["decision"] = decision
-    if result == "better" and options.plan == "screening":
-        attempt["status"] = "selected"
+    if options.plan == "screening":
+        if result == "better":
+            attempt["status"] = "selected"
+        elif result in ("worse", "equivalent"):
+            attempt["status"] = "not-selected"
+        else:
+            attempt["status"] = "measured"
     elif result == "better":
         expected = entry["accepted"]["revision"]
-        candidate_rev = attempt["candidate_revision"]
         if attempt["base_revision"] != expected:
             decision["result"] = "invalid"
             decision["problems"] = ["accepted revision moved to " + expected + " during the run"]
             attempt["status"] = "invalid"
+            attempt["reason"] = decision["problems"][0]
         else:
-            entry["accepted"]["revision"] = candidate_rev
+            entry["accepted"]["revision"] = attempt["candidate_revision"]
             attempt["status"] = "accepted"
-            decision["accepted_after"] = candidate_rev
-    elif result in ("worse", "equivalent"):
+            decision["accepted_after"] = attempt["candidate_revision"]
+    else:
         attempt["status"] = "not-selected"
-    elif attempt["status"] == "proposed":
-        attempt["status"] = "measured"
     save_record(path, record)
     print(json.dumps({"result": decision["result"], "detail": detail}, indent=2))
     return 0 if decision["result"] != "invalid" else 1
@@ -1232,25 +1305,34 @@ def command_register_confirmation(options: argparse.Namespace) -> int:
     path = Path(options.record)
     record = load_record(path)
     entry = get_experiment(record, options.experiment)
-    matches = [item for item in entry["attempts"] if item["attempt"] == options.attempt]
-    if not matches:
-        raise CampaignError("unknown attempt: " + str(options.attempt))
-    attempt = matches[0]
+    attempt = find_attempt(entry, options.attempt)
     if attempt["status"] != "selected":
-        raise CampaignError("confirmation registers only a selected screening attempt, found "
-                            + attempt["status"])
+        print("ci-campaign: confirmation registers only a selected screening attempt, found "
+              + attempt["status"], file=sys.stderr)
+        return 1
     if options.improvement_rel < 0 or options.improvement_abs < 0 or options.equivalence_rel < 0:
         raise CampaignError("thresholds must be nonnegative")
+    minimum = 3 if options.kind == "wall_time" else 1
+    if options.samples < minimum:
+        raise CampaignError("--samples must be at least " + str(minimum) + " per side for " + options.kind)
+    problems = lineage_problems(attempt)
+    if attempt["base_revision"] != entry["accepted"]["revision"]:
+        problems.append("accepted revision moved to " + entry["accepted"]["revision"]
+                        + "; propose a candidate rebased onto it")
+    if problems:
+        print("ci-campaign: cannot register confirmation: " + "; ".join(problems), file=sys.stderr)
+        return 1
     attempt["confirmation"] = {
-        "policy_digest": policy_digest(describe_policy("confirmation", options)),
+        "policy_digest": policy_digest(confirmation_policy(options, options.samples)),
         "metric": options.metric,
         "kind": options.kind,
         "registered_at": utc_now_us(),
-        "runs_seen": sorted(run["run_id"] for run in attempt["runs"]),
+        "samples_per_side": options.samples,
     }
     attempt["status"] = "confirming"
     save_record(path, record)
-    print(options.experiment + ":" + str(attempt["attempt"]) + " confirming")
+    print(options.experiment + ":" + str(attempt["attempt"]) + " confirming; dispatch "
+          + str(options.samples) + " fresh runs per side")
     return 0
 
 
@@ -1292,14 +1374,41 @@ def command_combine(options: argparse.Namespace) -> int:
     if entry["disposition"] == "open":
         entry["disposition"] = "confirm"
     save_record(path, record)
-    print("combination proposed; measure " + candidate + " as an attempt on " + options.experiment)
+    print("combination proposed; propose " + candidate + " on " + options.experiment
+          + " with --base-rev " + base + " and confirm it")
     return 0
+
+
+def combination_problems(record: CampaignRecord, combination: CombinationRecord, number: int) -> list[str]:
+    into = get_experiment(record, combination["into"])
+    attempt = find_attempt(into, number)
+    problems: list[str] = []
+    if attempt["status"] != "accepted":
+        problems.append("attempt " + str(number) + " on " + combination["into"] + " is "
+                        + attempt["status"] + ", not an accepted confirmation")
+    if attempt["candidate_revision"] != combination["candidate_revision"]:
+        problems.append("attempt " + str(number) + " measured " + attempt["candidate_revision"]
+                        + ", not the composed candidate " + combination["candidate_revision"])
+    if attempt["base_revision"] != combination["base"]:
+        problems.append("attempt " + str(number) + " measured against " + attempt["base_revision"]
+                        + ", not the composition base " + combination["base"])
+    problems.extend(lineage_problems(attempt))
+    for source in combination["composition_of"]:
+        if source["contained"] is not True:
+            problems.append(source["experiment"] + " containment is unverified; combine with --repo")
+        if source["experiment"] == combination["into"]:
+            continue
+        current = get_experiment(record, source["experiment"])["accepted"]["revision"]
+        if current != source["accepted_revision"]:
+            problems.append(source["experiment"] + " accepted " + current
+                            + " since the combination was composed; re-verify before selecting")
+    return problems
 
 
 def command_resolve_combination(options: argparse.Namespace) -> int:
     path = Path(options.record)
     record = load_record(path)
-    combinations = record.get("combinations", [])
+    combinations = record["combinations"]
     if options.index < 0 or options.index >= len(combinations):
         raise CampaignError("unknown combination: " + str(options.index))
     combination = combinations[options.index]
@@ -1307,16 +1416,18 @@ def command_resolve_combination(options: argparse.Namespace) -> int:
         print("ci-campaign: combination " + str(options.index) + " is already "
               + combination["status"], file=sys.stderr)
         return 1
-    if options.verdict not in ("selected", "rejected"):
-        raise CampaignError("--verdict must be selected or rejected")
     if options.verdict == "selected":
-        for source in combination["composition_of"]:
-            current = get_experiment(record, source["experiment"])["accepted"]["revision"]
-            if current != source["accepted_revision"]:
-                print("ci-campaign: " + source["experiment"] + " accepted " + current
-                      + " since the combination was composed; re-verify before selecting",
-                      file=sys.stderr)
-                return 1
+        if options.attempt is None:
+            print("ci-campaign: selecting a combination requires --attempt naming its accepted confirmation",
+                  file=sys.stderr)
+            return 1
+        problems = combination_problems(record, combination, options.attempt)
+        if problems:
+            print("ci-campaign: cannot select combination " + str(options.index) + ": "
+                  + "; ".join(problems), file=sys.stderr)
+            return 1
+        combination["confirmed_by"] = {"experiment": combination["into"], "attempt": options.attempt}
+        combination["needs_remeasure"] = False
     combination["status"] = options.verdict
     combination["reason"] = options.reason
     combination["resolved_at"] = utc_now()
@@ -1333,42 +1444,275 @@ def read_items(path: Path, key: str) -> tuple[list[JsonObject], int | None]:
             raise CampaignError("expected a list under " + key + " in " + str(path))
         items = [as_object(item, key + " row") for item in rows]
         total = value.get("total_count")
-        return items, total if isinstance(total, int) else None
+        return items, total if isinstance(total, int) and not isinstance(total, bool) else None
     if isinstance(value, list):
         return [as_object(item, key + " row") for item in value], None
     raise CampaignError("expected a list or an object with " + key + " in " + str(path))
 
 
-def complete_collection(count: int, totals: list[int | None], expected: int | None) -> bool:
-    if expected is not None:
-        return count >= expected
-    known = [item for item in totals if item is not None]
-    if known:
-        return count >= max(known)
-    return True
+def complete_collection(count: int, total: int | None, expected: int | None) -> bool:
+    if expected is not None and count < expected:
+        return False
+    if total is not None:
+        return count >= total
+    return expected is not None
 
 
-def job_attempt(job: JsonObject) -> int | None:
-    attempt = job.get("run_attempt")
-    if isinstance(attempt, bool) or not isinstance(attempt, int):
-        return None
-    return attempt
+def complete_statuses(count: int, total: int | None, expected: int | None) -> bool:
+    if total is None and expected is None:
+        return True
+    return complete_collection(count, total, expected)
+
+
+class JobReceipt(TypedDict):
+    id: int
+    repo: str
+    run_id: str
+    run_attempt: int
+    head_sha: str
+    name: str
+    status: str | None
+    conclusion: str | None
+    created_at: str | None
+    started_at: str | None
+    completed_at: str | None
+
+
+class CollectionState(TypedDict):
+    endpoint: str
+    scope: str
+    total: int | None
+    rows: int
+    complete: bool
+
+
+class ProviderIdentity(TypedDict):
+    repo: str
+    run_id: str
+    run_attempt: int
+    head_sha: str
+    created_at: str
+    job_ids: list[int]
+
+
+class Observation(TypedDict):
+    source: str
+    app: str | None
+    id: int | None
+    run_id: str | None
+    attempt: int | None
+    state: str
+    conclusion: str | None
+    started_at: str | None
+    completed_at: str | None
+    duration_s: float | None
+
+
+class GateState(TypedDict):
+    context: str
+    required_app: str | None
+    state: str
+    observations: list[Observation]
+    attempts: int
+    completed_at: str | None
+    duration_s: float | None
+    via: str | None
+
+
+class TestsState(TypedDict):
+    count: int
+    digest: str
+
+
+class CorrectnessState(TypedDict):
+    oracle: str
+    passed: bool
+
+
+class WorkState(TypedDict):
+    expected: JsonValue
+    expected_digest: str | None
+    missing: list[str]
+    executed: bool | None
+    tests: TestsState | None
+    correctness: CorrectnessState | None
+
+
+class ReadinessState(TypedDict):
+    results_known: bool
+    acceptable: bool
+    completions_known: bool
+    work_executed: bool | None
+
+
+class EvidenceRecord(TypedDict):
+    schema: int
+    scenario: str
+    contract_digest: str | None
+    trigger: str
+    head: str
+    base: str | None
+    merge_revision: str | None
+    runner_class: str | None
+    cache: JsonValue
+    coverage: JsonValue
+    balancer: JsonValue
+    selection: JsonValue
+    shards: JsonValue
+    provider: ProviderIdentity
+    collections: list[CollectionState]
+    gates: dict[str, GateState]
+    constituents: JsonObject
+    unobserved: list[str]
+    failed: list[str]
+    skipped: list[str]
+    wall_s: float | None
+    critical_gate: str | None
+    components: dict[str, float | None]
+    component_notes: list[str]
+    metrics: dict[str, float]
+    work: WorkState
+    complete_run: bool
+    readiness: ReadinessState
+    collected_at: str
+
+
+def observation_key(provider: ProviderIdentity) -> str:
+    return provider["repo"] + "/actions/runs/" + provider["run_id"] + "/attempts/" + str(provider["run_attempt"])
+
+
+def strict_int(value: JsonValue) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def job_name(job: JsonObject, where: str) -> str:
+    name = job.get("name")
+    if not isinstance(name, str) or name == "":
+        raise CampaignError(where + " lacks a job name")
+    return name
+
+
+def job_receipt(job: JsonObject, where: str) -> JobReceipt:
+    job_id = strict_int(job.get("id"))
+    run_id = strict_int(job.get("run_id"))
+    attempt = strict_int(job.get("run_attempt"))
+    head = job.get("head_sha")
+    url = job.get("run_url")
+    if job_id is None:
+        raise CampaignError(where + " lacks the provider job id")
+    if run_id is None or attempt is None:
+        raise CampaignError(where + " lacks the provider run_id and run_attempt")
+    if not isinstance(head, str) or head == "":
+        raise CampaignError(where + " lacks head_sha")
+    if not isinstance(url, str):
+        raise CampaignError(where + " lacks run_url, which names the provider repository")
+    match = RUN_URL_RE.search(url)
+    if match is None or match.group(2) != str(run_id):
+        raise CampaignError(where + " run_url " + url + " does not name run " + str(run_id))
+    return {
+        "id": job_id,
+        "repo": match.group(1),
+        "run_id": str(run_id),
+        "run_attempt": attempt,
+        "head_sha": head,
+        "name": job_name(job, where),
+        "status": opt_str_field(job, "status"),
+        "conclusion": opt_str_field(job, "conclusion"),
+        "created_at": opt_str_field(job, "created_at"),
+        "started_at": opt_str_field(job, "started_at"),
+        "completed_at": opt_str_field(job, "completed_at"),
+    }
+
+
+def collect_jobs(paths: list[str], expected_total: int | None) -> tuple[list[JsonObject], list[JobReceipt], list[CollectionState]]:
+    rows: list[JsonObject] = []
+    receipts: list[JobReceipt] = []
+    pages: dict[tuple[str, str], list[tuple[int, int | None]]] = {}
+    for raw in paths:
+        items, total = read_items(Path(raw), "jobs")
+        if not items:
+            raise CampaignError("jobs page " + raw + " is empty; an empty page cannot be attributed to a provider run")
+        page_receipts = [job_receipt(item, "jobs page " + raw + " row " + str(position))
+                         for position, item in enumerate(items)]
+        runs = {(receipt["repo"], receipt["run_id"]) for receipt in page_receipts}
+        if len(runs) > 1:
+            raise CampaignError("jobs page " + raw + " spans provider runs "
+                                + ", ".join(repo + "#" + run for repo, run in sorted(runs))
+                                + "; a page belongs to one run's collection")
+        pages.setdefault(runs.pop(), []).append((len(items), total))
+        rows.extend(items)
+        receipts.extend(page_receipts)
+    reject_duplicates("jobs", rows)
+    if expected_total is not None and len(pages) != 1:
+        raise CampaignError("--total-jobs describes one run's collection, but the jobs span "
+                            + str(len(pages)) + " runs")
+    collections: list[CollectionState] = []
+    for (repo, run_id), run_pages in sorted(pages.items()):
+        totals = {total for _, total in run_pages if total is not None}
+        if len(totals) > 1:
+            raise CampaignError("jobs pages of run " + run_id + " disagree on total_count: "
+                                + ", ".join(str(total) for total in sorted(totals)))
+        total = totals.pop() if totals else None
+        count = sum(size for size, _ in run_pages)
+        collections.append({
+            "endpoint": "jobs",
+            "scope": repo + "/actions/runs/" + run_id,
+            "total": total,
+            "rows": count,
+            "complete": complete_collection(count, total, expected_total),
+        })
+    return rows, receipts, collections
+
+
+def designate_run(receipts: list[JobReceipt], repo: str, run_id: str, run_attempt: int | None,
+                  head: str) -> ProviderIdentity:
+    run_jobs = [receipt for receipt in receipts if receipt["run_id"] == run_id]
+    if not run_jobs:
+        raise CampaignError("--run-id " + run_id + " names no run in the jobs receipts; "
+                            "collect the designated run's jobs")
+    repos = sorted({receipt["repo"] for receipt in run_jobs})
+    if repos != [repo]:
+        raise CampaignError("--repo " + repo + " does not match the receipts' repository " + ", ".join(repos))
+    latest = max(receipt["run_attempt"] for receipt in run_jobs)
+    if run_attempt is not None and run_attempt != latest:
+        raise CampaignError("receipts show attempt " + str(latest) + " of run " + run_id
+                            + "; --run-attempt " + str(run_attempt) + " is not the governing attempt")
+    attempt_jobs = [receipt for receipt in run_jobs if receipt["run_attempt"] == latest]
+    heads = sorted({receipt["head_sha"] for receipt in attempt_jobs})
+    if heads != [head]:
+        raise CampaignError("run " + run_id + " ran " + ", ".join(heads) + " but --head names " + head)
+    created = [receipt["created_at"] for receipt in attempt_jobs if receipt["created_at"] is not None]
+    if not created:
+        raise CampaignError("run " + run_id + " attempt " + str(latest)
+                            + " jobs carry no created_at; the execution cannot be placed in time")
+    return {
+        "repo": repo,
+        "run_id": run_id,
+        "run_attempt": latest,
+        "head_sha": head,
+        "created_at": min(created, key=parse_time),
+        "job_ids": sorted(receipt["id"] for receipt in attempt_jobs),
+    }
 
 
 def gate_observation(
     source: str,
     app: str | None,
+    identity: int | None,
+    run_id: str | None,
+    attempt: int | None,
     state: str,
     conclusion: JsonValue,
     started: JsonValue,
     completed: JsonValue,
-    attempt: int | None = None,
 ) -> Observation:
     started_at = started if isinstance(started, str) else None
     finished_at = completed if isinstance(completed, str) else None
-    observed: Observation = {
+    return {
         "source": source,
         "app": app,
+        "id": identity,
+        "run_id": run_id,
         "attempt": attempt,
         "state": state,
         "conclusion": conclusion if isinstance(conclusion, str) else None,
@@ -1376,22 +1720,32 @@ def gate_observation(
         "completed_at": finished_at,
         "duration_s": step_duration(started_at, finished_at),
     }
-    return observed
 
 
-def observation_sort_key(item: Observation) -> tuple[str, str, int]:
+def is_terminal(item: Observation) -> bool:
+    return item["state"] == "completed" and item["conclusion"] in TERMINAL
+
+
+def observation_sort_key(item: Observation) -> tuple[str, str]:
     started = item["started_at"]
     completed = item["completed_at"]
-    attempt = item["attempt"]
-    return (started if started is not None else "",
-            completed if completed is not None else "",
-            attempt if attempt is not None else 0)
+    return (started if started is not None else "", completed if completed is not None else "")
 
 
-def latest_observation(observations: list[Observation]) -> Observation | None:
-    if not observations:
+def governing_observation(observations: list[Observation]) -> Observation | None:
+    if len(observations) == 1:
+        return observations[0]
+    identified = [(item["id"], item) for item in observations if item["id"] is not None]
+    if len(identified) == len(observations):
+        return max(identified, key=lambda pair: pair[0])[1]
+    if not all(is_terminal(item) for item in observations):
         return None
     return max(observations, key=observation_sort_key)
+
+
+def observation_sequence(item: Observation) -> tuple[str, str]:
+    sequence = "status" if item["source"] == "statuses" else "check"
+    return sequence, str(item["app"])
 
 
 def resolve_gate(observations: list[Observation]) -> tuple[str, Observation | None]:
@@ -1399,27 +1753,28 @@ def resolve_gate(observations: list[Observation]) -> tuple[str, Observation | No
         return "unobserved", None
     groups: dict[tuple[str, str], list[Observation]] = {}
     for item in observations:
-        groups.setdefault((item["source"], str(item["app"])), []).append(item)
-    latest = [item for items in groups.values() if (item := latest_observation(items)) is not None]
-    terminal = [item for item in latest if item["state"] == "completed" and item["conclusion"] in TERMINAL]
-    bad = [item for item in terminal if item["conclusion"] in TERMINAL_BAD]
+        groups.setdefault(observation_sequence(item), []).append(item)
+    latest: list[Observation] = []
+    for items in groups.values():
+        governing = governing_observation(items)
+        if governing is None:
+            return "unresolved", None
+        latest.append(governing)
+    bad = [item for item in latest if is_terminal(item) and item["conclusion"] in TERMINAL_BAD]
     if bad:
         conclusion = bad[0]["conclusion"]
         return conclusion if isinstance(conclusion, str) else "failure", bad[0]
-    if any(item["state"] != "completed" or item["conclusion"] not in TERMINAL for item in latest):
+    if not all(is_terminal(item) for item in latest):
         return "running", None
-    good = [item for item in terminal if item["conclusion"] in TERMINAL_OK]
-    if good and len(good) == len(terminal):
-        finished = [item for item in terminal if isinstance(item["completed_at"], str)]
-        via = max(finished, key=lambda item: str(item["completed_at"])) if finished else good[-1]
-        if all(item["conclusion"] == "skipped" for item in good):
-            return "skipped", via
-        return "success", via
-    return "unobserved", None
+    finished = [item for item in latest if isinstance(item["completed_at"], str)]
+    via = max(finished, key=lambda item: str(item["completed_at"])) if finished else latest[-1]
+    if all(item["conclusion"] == "skipped" for item in latest):
+        return "skipped", via
+    return "success", via
 
 
 def item_identity(source: str, item: JsonObject) -> str:
-    if source in ("jobs", "check_runs") and item.get("id") is not None:
+    if source in ("jobs", "check_runs", "statuses") and item.get("id") is not None:
         return source + ":id:" + str(item["id"])
     return source + ":row:" + hashlib.sha256(
         json.dumps(item, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
@@ -1463,84 +1818,11 @@ def opt_str_field(owner: JsonObject, key: str) -> str | None:
     return value if isinstance(value, str) else None
 
 
-class ProviderIdentity(TypedDict):
-    repo: str
-    run_id: str
-    run_attempt: int | None
-
-
-class Observation(TypedDict):
-    source: str
-    app: str | None
-    attempt: int | None
-    state: str
-    conclusion: str | None
-    started_at: str | None
-    completed_at: str | None
-    duration_s: float | None
-
-
-class GateState(TypedDict):
-    context: str
-    required_app: str | None
-    state: str
-    observations: list[Observation]
-    attempts: int
-    completed_at: str | None
-    duration_s: float | None
-    via: str | None
-
-
-class ReadinessState(TypedDict):
-    results_known: bool
-    acceptable: bool
-    completions_known: bool
-    work_executed: bool
-
-
-class EvidenceRecord(TypedDict):
-    schema: int
-    scenario: str
-    contract_digest: str | None
-    trigger: str
-    head: str
-    base: str | None
-    merge_revision: str | None
-    runner_class: str | None
-    cache: JsonValue
-    coverage: JsonValue
-    balancer: JsonValue
-    selection: JsonValue
-    shards: JsonValue
-    provider: ProviderIdentity
-    sources_complete: dict[str, bool]
-    gates: dict[str, GateState]
-    constituents: JsonObject
-    unobserved: list[str]
-    failed: list[str]
-    skipped: list[str]
-    wall_s: float | None
-    critical_gate: str | None
-    components: dict[str, float | None]
-    component_notes: list[str]
-    metrics: dict[str, float]
-    complete_run: bool
-    readiness: ReadinessState
-    collected_at: str
-
-
-def req_str(owner: JsonObject, key: str, what: str) -> str:
-    return as_str(owner.get(key), what + "." + key)
-
-
-def req_bool_dict(owner: JsonObject, key: str, what: str) -> dict[str, bool]:
-    raw = as_object(owner.get(key), what + "." + key)
-    checked: dict[str, bool] = {}
-    for name, value in raw.items():
-        if not isinstance(value, bool):
-            raise CampaignError(what + "." + key + "." + name + " must be a boolean")
-        checked[name] = value
-    return checked
+def req_bool_or_none(owner: JsonObject, key: str, what: str) -> bool | None:
+    value = owner.get(key)
+    if value is None:
+        return None
+    return as_bool(value, what + "." + key)
 
 
 def req_float_dict(owner: JsonObject, key: str, what: str) -> dict[str, float]:
@@ -1553,13 +1835,33 @@ def req_float_dict(owner: JsonObject, key: str, what: str) -> dict[str, float]:
     return checked
 
 
-def check_provider(value: JsonValue) -> ProviderIdentity:
-    owner = as_object(value, "evidence.provider")
-    run_id = owner.get("run_id")
+def check_provider(value: JsonValue, label: str) -> ProviderIdentity:
+    owner = as_object(value, label + ".provider")
+    job_ids: list[int] = []
+    for item in as_list(owner.get("job_ids"), label + ".provider.job_ids"):
+        job_id = strict_int(item)
+        if job_id is None:
+            raise CampaignError(label + ".provider.job_ids must hold integers")
+        job_ids.append(job_id)
     return {
-        "repo": as_str(owner.get("repo"), "evidence.provider.repo"),
-        "run_id": str(run_id) if isinstance(run_id, (str, int)) and not isinstance(run_id, bool) else as_str(run_id, "evidence.provider.run_id"),
-        "run_attempt": opt_int(owner.get("run_attempt")),
+        "repo": as_str(owner.get("repo"), label + ".provider.repo"),
+        "run_id": as_str(owner.get("run_id"), label + ".provider.run_id"),
+        "run_attempt": as_int(owner.get("run_attempt"), label + ".provider.run_attempt"),
+        "head_sha": as_str(owner.get("head_sha"), label + ".provider.head_sha"),
+        "created_at": as_str(owner.get("created_at"), label + ".provider.created_at"),
+        "job_ids": job_ids,
+    }
+
+
+def check_collection(value: JsonValue, label: str) -> CollectionState:
+    owner = as_object(value, label + " collection")
+    total = owner.get("total")
+    return {
+        "endpoint": as_str(owner.get("endpoint"), label + ".collection.endpoint"),
+        "scope": as_str(owner.get("scope"), label + ".collection.scope"),
+        "total": None if total is None else as_int(total, label + ".collection.total"),
+        "rows": as_int(owner.get("rows"), label + ".collection.rows"),
+        "complete": as_bool(owner.get("complete"), label + ".collection.complete"),
     }
 
 
@@ -1569,7 +1871,9 @@ def check_observation(value: JsonValue) -> Observation:
     return {
         "source": as_str(owner.get("source"), "observation.source"),
         "app": opt_str_field(owner, "app"),
-        "attempt": opt_int(owner.get("attempt")),
+        "id": strict_int(owner.get("id")),
+        "run_id": opt_str_field(owner, "run_id"),
+        "attempt": strict_int(owner.get("attempt")),
         "state": as_str(owner.get("state"), "observation.state"),
         "conclusion": opt_str_field(owner, "conclusion"),
         "started_at": opt_str_field(owner, "started_at"),
@@ -1600,14 +1904,68 @@ def check_readiness(value: JsonValue) -> ReadinessState:
         "results_known": as_bool(owner.get("results_known"), "readiness.results_known"),
         "acceptable": as_bool(owner.get("acceptable"), "readiness.acceptable"),
         "completions_known": as_bool(owner.get("completions_known"), "readiness.completions_known"),
-        "work_executed": as_bool(owner.get("work_executed"), "readiness.work_executed"),
+        "work_executed": req_bool_or_none(owner, "work_executed", "readiness"),
     }
+
+
+def check_work(value: JsonValue, label: str) -> WorkState:
+    owner = as_object(value, label + ".work")
+    tests_raw = owner.get("tests")
+    tests: TestsState | None = None
+    if tests_raw is not None:
+        tests_owner = as_object(tests_raw, label + ".work.tests")
+        tests = {"count": as_int(tests_owner.get("count"), label + ".work.tests.count"),
+                 "digest": as_str(tests_owner.get("digest"), label + ".work.tests.digest")}
+    correctness_raw = owner.get("correctness")
+    correctness: CorrectnessState | None = None
+    if correctness_raw is not None:
+        correctness_owner = as_object(correctness_raw, label + ".work.correctness")
+        correctness = {"oracle": as_str(correctness_owner.get("oracle"), label + ".work.correctness.oracle"),
+                       "passed": as_bool(correctness_owner.get("passed"), label + ".work.correctness.passed")}
+    return {
+        "expected": owner.get("expected"),
+        "expected_digest": opt_str_field(owner, "expected_digest"),
+        "missing": as_str_list(owner.get("missing"), label + ".work.missing"),
+        "executed": req_bool_or_none(owner, "executed", label + ".work"),
+        "tests": tests,
+        "correctness": correctness,
+    }
+
+
+def receipt_problems(evidence: EvidenceRecord, label: str) -> list[str]:
+    provider = evidence["provider"]
+    problems: list[str] = []
+    if provider["head_sha"] != evidence["head"]:
+        problems.append("provider head " + provider["head_sha"] + " differs from evidence head " + evidence["head"])
+    run_rows: list[JobReceipt] = []
+    for position, row in enumerate(as_list(evidence["constituents"].get("jobs"), label + ".constituents.jobs")):
+        job = as_object(row, label + ".constituents.jobs row")
+        receipt = job_receipt(job, label + " constituent job " + str(position))
+        if receipt["run_id"] == provider["run_id"]:
+            run_rows.append(receipt)
+    designated = [row for row in run_rows if row["run_attempt"] == provider["run_attempt"]]
+    if not designated:
+        return [*problems, "no retained job receipt belongs to run " + provider["run_id"]
+                + " attempt " + str(provider["run_attempt"])]
+    if any(row["run_attempt"] > provider["run_attempt"] for row in run_rows):
+        problems.append("retained receipts show a later attempt of run " + provider["run_id"])
+    if sorted(row["id"] for row in designated) != provider["job_ids"]:
+        problems.append("provider job_ids differ from the retained job receipts")
+    if {row["repo"] for row in designated} != {provider["repo"]}:
+        problems.append("provider repo " + provider["repo"] + " differs from the retained job receipts")
+    if {row["head_sha"] for row in designated} != {provider["head_sha"]}:
+        problems.append("retained job receipts ran a different revision than " + provider["head_sha"])
+    created = [row["created_at"] for row in designated if row["created_at"] is not None]
+    if not created or min(created, key=parse_time) != provider["created_at"]:
+        problems.append("provider created_at differs from the retained job receipts")
+    return problems
 
 
 def check_evidence(value: JsonValue, label: str) -> EvidenceRecord:
     owner = as_object(value, label)
     if owner.get("schema") != EVIDENCE_SCHEMA:
-        raise CampaignError(label + " requires evidence schema 2, got " + str(owner.get("schema")))
+        raise CampaignError(label + " requires evidence schema " + str(EVIDENCE_SCHEMA)
+                            + ", got " + str(owner.get("schema")) + "; recollect it with this collector")
     wall = owner.get("wall_s")
     if wall is not None and (isinstance(wall, bool) or not isinstance(wall, (int, float))):
         raise CampaignError(label + " wall_s is not a nonnegative duration")
@@ -1621,7 +1979,7 @@ def check_evidence(value: JsonValue, label: str) -> EvidenceRecord:
             raise CampaignError(label + ".components." + name + " is not a number")
         else:
             component_values[name] = float(entry)
-    return {
+    evidence: EvidenceRecord = {
         "schema": EVIDENCE_SCHEMA,
         "scenario": as_str(owner.get("scenario"), label + ".scenario"),
         "contract_digest": opt_str_field(owner, "contract_digest"),
@@ -1635,8 +1993,9 @@ def check_evidence(value: JsonValue, label: str) -> EvidenceRecord:
         "balancer": owner.get("balancer"),
         "selection": owner.get("selection"),
         "shards": owner.get("shards"),
-        "provider": check_provider(owner.get("provider")),
-        "sources_complete": req_bool_dict(owner, "sources_complete", label),
+        "provider": check_provider(owner.get("provider"), label),
+        "collections": [check_collection(item, label)
+                        for item in as_list(owner.get("collections"), label + ".collections")],
         "gates": {name: check_gate(name, item) for name, item in as_object(owner.get("gates"), label + ".gates").items()},
         "constituents": as_object(owner.get("constituents"), label + ".constituents"),
         "unobserved": as_str_list(owner.get("unobserved"), label + ".unobserved"),
@@ -1647,44 +2006,54 @@ def check_evidence(value: JsonValue, label: str) -> EvidenceRecord:
         "components": component_values,
         "component_notes": as_str_list(owner.get("component_notes"), label + ".component_notes"),
         "metrics": req_float_dict(owner, "metrics", label),
+        "work": check_work(owner.get("work"), label),
         "complete_run": as_bool(owner.get("complete_run"), label + ".complete_run"),
         "readiness": check_readiness(owner.get("readiness")),
         "collected_at": as_str(owner.get("collected_at"), label + ".collected_at"),
     }
+    problems = receipt_problems(evidence, label)
+    if problems:
+        raise CampaignError(label + " provider identity does not match its receipts: " + "; ".join(problems))
+    return evidence
 
 
 def summarize_step(step: JsonValue) -> JsonObject:
     record = as_object(step, "step")
-    summarized: JsonObject = {
+    return {
         "name": opt_str_field(record, "name"),
         "conclusion": opt_str_field(record, "conclusion"),
         "duration_s": step_duration(record.get("started_at"), record.get("completed_at")),
     }
-    return summarized
 
 
-def summarize_job(job: JsonObject) -> JsonObject:
+def summarize_job(job: JsonObject, receipt: JobReceipt) -> JsonObject:
     raw_steps = job.get("steps")
     steps = raw_steps if isinstance(raw_steps, list) else []
     summarized_steps: list[JsonValue] = [summarize_step(step) for step in steps]
-    summarized: JsonObject = {
-        "name": opt_str_field(job, "name"),
-        "conclusion": opt_str_field(job, "conclusion"),
-        "state": opt_str_field(job, "status"),
-        "started_at": opt_str_field(job, "started_at"),
-        "completed_at": opt_str_field(job, "completed_at"),
-        "duration_s": step_duration(job.get("started_at"), job.get("completed_at")),
-        "attempt": opt_int(job.get("run_attempt")),
+    return {
+        "id": receipt["id"],
+        "run_id": int(receipt["run_id"]),
+        "run_attempt": receipt["run_attempt"],
+        "run_url": opt_str_field(job, "run_url"),
+        "head_sha": receipt["head_sha"],
+        "name": receipt["name"],
+        "conclusion": receipt["conclusion"],
+        "status": receipt["status"],
+        "created_at": receipt["created_at"],
+        "started_at": receipt["started_at"],
+        "completed_at": receipt["completed_at"],
+        "duration_s": step_duration(receipt["started_at"], receipt["completed_at"]),
         "labels": job.get("labels"),
         "steps": summarized_steps,
     }
-    return summarized
 
 
 def summarize_check(run: JsonObject) -> JsonObject:
     raw_app = run.get("app")
     app = raw_app if isinstance(raw_app, dict) else {}
-    summarized: JsonObject = {
+    return {
+        "id": strict_int(run.get("id")),
+        "head_sha": opt_str_field(run, "head_sha"),
         "name": opt_str_field(run, "name"),
         "app": opt_str_field(app, "slug"),
         "conclusion": opt_str_field(run, "conclusion"),
@@ -1693,27 +2062,78 @@ def summarize_check(run: JsonObject) -> JsonObject:
         "completed_at": opt_str_field(run, "completed_at"),
         "duration_s": step_duration(run.get("started_at"), run.get("completed_at")),
     }
-    return summarized
+
+
+def json_digest(value: JsonValue) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def expected_alternatives(spec: JsonObject) -> list[list[str]]:
+    groups: list[list[str]] = []
+    for position, item in enumerate(as_list(spec.get("jobs"), "--expected-work.jobs")):
+        if isinstance(item, str):
+            groups.append([item])
+        else:
+            names = as_str_list(item, "--expected-work.jobs entry " + str(position))
+            if not names:
+                raise CampaignError("--expected-work.jobs entry " + str(position) + " names no job")
+            groups.append(names)
+    if not groups:
+        raise CampaignError("--expected-work must name at least one expected job")
+    return groups
+
+
+def assess_work(options: argparse.Namespace, designated: list[JobReceipt], unobserved: list[str]) -> WorkState:
+    work: WorkState = {"expected": None, "expected_digest": None, "missing": [], "executed": None,
+                       "tests": None, "correctness": None}
+    if options.expected_work:
+        spec = as_object(load_json(Path(options.expected_work)), "--expected-work")
+        groups = expected_alternatives(spec)
+        ran = [receipt["name"] for receipt in designated if receipt["conclusion"] == "success"]
+        missing = [" | ".join(group) for group in groups
+                   if not any(fnmatch.fnmatchcase(name, pattern) for name in ran for pattern in group)]
+        work["expected"] = spec
+        work["expected_digest"] = json_digest(spec)
+        work["missing"] = missing
+        if not missing:
+            work["executed"] = True
+        elif not unobserved:
+            work["executed"] = False
+    if options.executed_tests:
+        tests = sorted(set(as_str_list(load_json(Path(options.executed_tests)), "--executed-tests")))
+        if not tests:
+            raise CampaignError("--executed-tests names no test")
+        tests_json: list[JsonValue] = list(tests)
+        work["tests"] = {"count": len(tests), "digest": json_digest(tests_json)}
+    if options.correctness:
+        oracle = as_object(load_json(Path(options.correctness)), "--correctness")
+        work["correctness"] = {"oracle": as_str(oracle.get("oracle"), "--correctness.oracle"),
+                               "passed": as_bool(oracle.get("passed"), "--correctness.passed")}
+    return work
 
 
 def command_collect(options: argparse.Namespace) -> int:
     if not options.repo or not options.run_id or not options.head:
-        raise CampaignError("collect requires --repo, --run-id, and --head provider identity")
-    jobs: list[JsonObject] = []
-    job_totals: list[int | None] = []
-    for raw in options.jobs or []:
-        items, total = read_items(Path(raw), "jobs")
-        jobs.extend(items)
-        job_totals.append(total)
-    reject_duplicates("jobs", jobs)
-    jobs_complete = complete_collection(len(jobs), job_totals, options.total_jobs)
+        raise CampaignError("collect requires --repo, --run-id, and --head provider selectors")
+    if not options.jobs:
+        raise CampaignError("collect requires --jobs receipts for the designated run")
+    jobs, receipts, collections = collect_jobs(options.jobs, options.total_jobs)
     checks, check_total = read_items(Path(options.checks), "check_runs")
     reject_duplicates("check_runs", checks)
-    checks_complete = complete_collection(len(checks), [check_total], options.total_checks)
+    collections.append({"endpoint": "check_runs", "scope": options.head, "total": check_total,
+                        "rows": len(checks),
+                        "complete": complete_collection(len(checks), check_total, options.total_checks)})
     statuses, status_total = read_items(Path(options.statuses), "statuses")
     reject_duplicates("statuses", statuses)
-    statuses_complete = complete_collection(len(statuses), [status_total], options.total_statuses)
+    collections.append({"endpoint": "statuses", "scope": options.head, "total": status_total,
+                        "rows": len(statuses),
+                        "complete": complete_statuses(len(statuses), status_total, options.total_statuses)})
     reject_mixed_runs(options.head, jobs, checks)
+    provider = designate_run(receipts, options.repo, str(options.run_id), options.run_attempt, options.head)
+    trigger = parse_time(options.trigger)
+    if trigger > parse_time(provider["created_at"]):
+        raise CampaignError("--trigger " + options.trigger + " is after run " + provider["run_id"]
+                            + " created its first job at " + provider["created_at"])
     required_raw = load_json(Path(options.required))
     if not isinstance(required_raw, list):
         raise CampaignError("required file must be a list of {context, app}")
@@ -1725,9 +2145,10 @@ def command_collect(options: argparse.Namespace) -> int:
             raise CampaignError("required entries must be objects with a context")
         app_value = required_item.get("app")
         required_entries.append((context_value, app_value if isinstance(app_value, str) else None))
-    jobs_by_name: dict[str, list[JsonObject]] = {}
-    for job in jobs:
-        jobs_by_name.setdefault(str(job.get("name")), []).append(job)
+    job_ids = {receipt["id"] for receipt in receipts}
+    receipts_by_name: dict[str, list[JobReceipt]] = {}
+    for receipt in receipts:
+        receipts_by_name.setdefault(receipt["name"], []).append(receipt)
     checks_by_gate: dict[tuple[str, str], list[JsonObject]] = {}
     for run in checks:
         raw_app = run.get("app")
@@ -1742,12 +2163,12 @@ def command_collect(options: argparse.Namespace) -> int:
         key = context if contexts.count(context) == 1 else context + " [" + str(app) + "]"
         observations: list[Observation] = []
         if app is None or app == "github-actions":
-            for job in jobs_by_name.get(context, []):
+            for receipt in receipts_by_name.get(context, []):
                 observations.append(
                     gate_observation(
-                        "actions", "github-actions", str(job.get("status", "completed")),
-                        job.get("conclusion"), job.get("started_at"), job.get("completed_at"),
-                        job_attempt(job),
+                        "actions", "github-actions", receipt["id"], receipt["run_id"], receipt["run_attempt"],
+                        receipt["status"] or "completed", receipt["conclusion"],
+                        receipt["started_at"], receipt["completed_at"],
                     )
                 )
         for (name, slug), runs in checks_by_gate.items():
@@ -1756,9 +2177,12 @@ def command_collect(options: argparse.Namespace) -> int:
             if app is not None and slug != app:
                 continue
             for run in runs:
+                identity = strict_int(run.get("id"))
+                if slug == "github-actions" and identity is not None and identity in job_ids:
+                    continue
                 observations.append(
                     gate_observation(
-                        "check-runs", slug, str(run.get("status", "completed")),
+                        "check-runs", slug, identity, None, None, str(run.get("status", "completed")),
                         run.get("conclusion"), run.get("started_at"), run.get("completed_at"),
                     )
                 )
@@ -1777,12 +2201,13 @@ def command_collect(options: argparse.Namespace) -> int:
             status_completed = status.get("updated_at") if finished else None
             observations.append(
                 gate_observation(
-                    "statuses", creator_name, "completed" if finished else "queued", conclusion,
+                    "statuses", creator_name, strict_int(status.get("id")), None, None,
+                    "completed" if finished else "queued", conclusion,
                     status.get("created_at"), status_completed,
                 )
             )
         state, via = resolve_gate(observations)
-        gate: GateState = {
+        gates[key] = {
             "context": context,
             "required_app": app,
             "state": state,
@@ -1792,15 +2217,15 @@ def command_collect(options: argparse.Namespace) -> int:
             "duration_s": via["duration_s"] if via is not None else None,
             "via": via["source"] if via is not None else None,
         }
-        gates[key] = gate
-    unobserved = sorted(name for name, gate in gates.items() if gate["state"] in ("unobserved", "running"))
+    unobserved = sorted(name for name, gate in gates.items() if gate["state"] in ("unobserved", "running", "unresolved"))
     failed = sorted(name for name, gate in gates.items() if gate["state"] in TERMINAL_BAD)
     skipped = sorted(name for name, gate in gates.items() if gate["state"] == "skipped")
-    trigger = parse_time(options.trigger)
-    results_known = not unobserved and all((jobs_complete, checks_complete, statuses_complete))
+    designated = [receipt for receipt in receipts
+                  if receipt["run_id"] == provider["run_id"] and receipt["run_attempt"] == provider["run_attempt"]]
+    work = assess_work(options, designated, unobserved)
+    results_known = not unobserved and all(collection["complete"] for collection in collections)
     acceptable = not unobserved and all(gate["state"] in TERMINAL_OK for gate in gates.values())
     completions_known = not unobserved and all(gate["completed_at"] is not None for gate in gates.values())
-    work_executed = not unobserved and not skipped
     complete_run = results_known and acceptable and completions_known
     wall_s: float | None = None
     critical_gate: str | None = None
@@ -1832,16 +2257,10 @@ def command_collect(options: argparse.Namespace) -> int:
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 raise CampaignError("--components." + name + " is not a number")
             components[name] = float(value)
-    job_rows: list[JsonValue] = []
-    for job in jobs:
-        job_rows.append(summarize_job(job))
-    skipped_names = sorted({str(job.get("name")) for job in jobs if job.get("conclusion") == "skipped"})
-    skipped_rows: list[JsonValue] = []
-    for name in skipped_names:
-        skipped_rows.append(name)
-    check_rows: list[JsonValue] = []
-    for run in checks:
-        check_rows.append(summarize_check(run))
+    job_rows: list[JsonValue] = [summarize_job(job, receipt) for job, receipt in zip(jobs, receipts, strict=True)]
+    skipped_rows: list[JsonValue] = list(sorted({receipt["name"] for receipt in designated
+                                                 if receipt["conclusion"] == "skipped"}))
+    check_rows: list[JsonValue] = [summarize_check(run) for run in checks]
     constituents: JsonObject = {
         "jobs": job_rows,
         "skipped_jobs": skipped_rows,
@@ -1875,8 +2294,8 @@ def command_collect(options: argparse.Namespace) -> int:
         "balancer": options.balancer,
         "selection": options.selection,
         "shards": options.shards,
-        "provider": {"repo": options.repo, "run_id": options.run_id, "run_attempt": options.run_attempt},
-        "sources_complete": {"jobs": jobs_complete, "checks": checks_complete, "statuses": statuses_complete},
+        "provider": provider,
+        "collections": collections,
         "gates": gates,
         "constituents": constituents,
         "unobserved": unobserved,
@@ -1887,12 +2306,13 @@ def command_collect(options: argparse.Namespace) -> int:
         "components": components,
         "component_notes": component_notes,
         "metrics": metrics,
+        "work": work,
         "complete_run": complete_run,
         "readiness": {
             "results_known": results_known,
             "acceptable": acceptable,
             "completions_known": completions_known,
-            "work_executed": work_executed,
+            "work_executed": work["executed"],
         },
         "collected_at": utc_now(),
     }
@@ -1906,34 +2326,114 @@ def gate_completed_at(gate: GateState) -> str:
     return completed if completed is not None else ""
 
 
-def compare_readiness(label: str, evidence: EvidenceRecord) -> list[str]:
-    incomplete = []
-    if evidence["scenario"] == "":
-        incomplete.append(label + " is missing required provenance: scenario")
-    if evidence["head"] == "":
-        incomplete.append(label + " is missing required provenance: head")
-    if evidence["contract_digest"] is None:
-        incomplete.append(label + " is missing required provenance: contract_digest")
-    if evidence["runner_class"] is None:
-        incomplete.append(label + " is missing required provenance: runner_class")
-    if evidence["provider"]["repo"] == "" or evidence["provider"]["run_id"] == "":
-        incomplete.append(label + " is missing provider repo and run identity")
-    for source, complete in evidence["sources_complete"].items():
-        if complete is not True:
-            incomplete.append(label + "." + source)
+def sample_problems(label: str, evidence: EvidenceRecord) -> list[str]:
+    problems: list[str] = []
+    for field, value in (("scenario", evidence["scenario"]), ("head", evidence["head"]),
+                         ("contract_digest", evidence["contract_digest"]),
+                         ("runner_class", evidence["runner_class"])):
+        if value is None or value == "":
+            problems.append(label + " is missing required provenance: " + field)
+    for collection in evidence["collections"]:
+        if not collection["complete"]:
+            problems.append(label + " " + collection["endpoint"] + " collection for "
+                            + collection["scope"] + " is incomplete")
     for gate in evidence["unobserved"]:
-        incomplete.append(label + ".gate:" + gate)
+        problems.append(label + " gate " + gate + " has no governing terminal observation")
+    for gate in evidence["failed"]:
+        problems.append(label + " gate " + gate + " failed")
     readiness = evidence["readiness"]
-    if readiness["results_known"] is not True:
-        incomplete.append(label + " results_known is not established")
-    if readiness["acceptable"] is not True:
-        incomplete.append(label + " acceptable is not established")
-    if readiness["completions_known"] is not True:
-        incomplete.append(label + " completions_known is not established")
+    for field in ("results_known", "acceptable", "completions_known"):
+        if readiness[field] is not True:
+            problems.append(label + " " + field + " is not established")
+    if evidence["complete_run"] is not True:
+        problems.append(label + " is not a complete run")
     wall = evidence["wall_s"]
     if wall is None or wall < 0:
-        incomplete.append(label + " wall_s is not a nonnegative duration")
-    return incomplete
+        problems.append(label + " wall_s is not a nonnegative duration")
+    executed = evidence["work"]["executed"]
+    if executed is None:
+        problems.append(label + " workload execution is unknown; collect with --expected-work")
+    elif executed is False:
+        problems.append(label + " expected work did not execute: " + ", ".join(evidence["work"]["missing"]))
+    return problems
+
+
+SHARED_FIELDS = ("scenario", "contract_digest", "runner_class", "provider.repo", "work.expected_digest")
+
+
+def shared_value(evidence: EvidenceRecord, field: str) -> JsonValue:
+    if field == "scenario":
+        return evidence["scenario"]
+    if field == "contract_digest":
+        return evidence["contract_digest"]
+    if field == "runner_class":
+        return evidence["runner_class"]
+    if field == "provider.repo":
+        return evidence["provider"]["repo"]
+    if field == "work.expected_digest":
+        return evidence["work"]["expected_digest"]
+    raise CampaignError("unknown shared field: " + field)
+
+
+def descriptor_value(evidence: EvidenceRecord, field: str) -> JsonValue:
+    if field == "selection":
+        return evidence["selection"]
+    if field == "coverage":
+        return evidence["coverage"]
+    if field == "balancer":
+        return evidence["balancer"]
+    if field == "shards":
+        return evidence["shards"]
+    if field == "cache":
+        return evidence["cache"]
+    raise CampaignError("unknown treatment field: " + field)
+
+
+type Sample = tuple[str, EvidenceRecord]
+
+
+def distinct(samples: list[Sample], value: Callable[[EvidenceRecord], JsonValue]) -> list[str]:
+    return sorted({json.dumps(value(evidence), sort_keys=True) for _, evidence in samples})
+
+
+def comparable_problems(baselines: list[Sample], candidates: list[Sample], allowed: set[str]) -> list[tuple[str, str]]:
+    everything = baselines + candidates
+    found: list[tuple[str, str]] = []
+    for field in SHARED_FIELDS:
+        values = distinct(everything, lambda evidence, name=field: shared_value(evidence, name))
+        if len(values) > 1:
+            found.append((field, "samples differ in " + field + ": " + ", ".join(values)))
+    treated: set[str] = set()
+    for field in DESCRIPTORS:
+        for side, samples in (("baseline", baselines), ("candidate", candidates)):
+            if len(distinct(samples, lambda evidence, name=field: descriptor_value(evidence, name))) > 1:
+                found.append((field, side + " samples differ in " + field + "; a descriptor stays fixed within a side"))
+        if len(distinct(everything, lambda evidence, name=field: descriptor_value(evidence, name))) > 1:
+            if field in allowed:
+                treated.add(field)
+            else:
+                found.append((field, "baseline and candidate differ in " + field
+                              + "; declare it as a treatment or keep it fixed"))
+    if "shards" in treated:
+        tests = [evidence["work"]["tests"] for _, evidence in everything]
+        if any(item is None for item in tests):
+            found.append(("shards", "a shards treatment needs executed test identities (--executed-tests) on every sample"))
+        elif len({item["digest"] for item in tests if item is not None}) > 1:
+            found.append(("shards", "sharded samples executed different test sets"))
+    if "selection" in treated:
+        for label, evidence in candidates:
+            correctness = evidence["work"]["correctness"]
+            if correctness is None or correctness["passed"] is not True:
+                found.append(("selection", label + " lacks a passing correctness oracle (--correctness) "
+                              "for the selection treatment"))
+    owners: dict[str, str] = {}
+    for label, evidence in everything:
+        key = observation_key(evidence["provider"])
+        if key in owners:
+            found.append(("observation", label + " and " + owners[key] + " are the same provider execution " + key))
+        else:
+            owners[key] = label
+    return found
 
 
 def checked_evidence(label: str, path: Path) -> tuple[EvidenceRecord | None, list[str]]:
@@ -1948,27 +2448,15 @@ def command_compare(options: argparse.Namespace) -> int:
     baseline, baseline_problems = checked_evidence("baseline", Path(options.baseline))
     candidate, candidate_problems = checked_evidence("candidate", Path(options.candidate))
     incomplete = baseline_problems + candidate_problems
+    differing: list[tuple[str, str]] = []
     if baseline is not None and candidate is not None:
-        incomplete = incomplete + compare_readiness("baseline", baseline) + compare_readiness("candidate", candidate)
-    differing: list[str] = []
-    if not incomplete and baseline is not None and candidate is not None:
-        if baseline["scenario"] != candidate["scenario"]:
-            differing.append("scenario")
-        if baseline["contract_digest"] != candidate["contract_digest"]:
-            differing.append("contract_digest")
-        if baseline["runner_class"] != candidate["runner_class"]:
-            differing.append("runner_class")
-        if baseline["provider"]["repo"] != candidate["provider"]["repo"]:
-            differing.append("provider.repo")
-        for field in DESCRIPTORS:
-            if field in allowed:
-                continue
-            if json.dumps(descriptor_value(baseline, field), sort_keys=True) != json.dumps(
-                    descriptor_value(candidate, field), sort_keys=True):
-                differing.append(field)
+        incomplete = incomplete + sample_problems("baseline", baseline) + sample_problems("candidate", candidate)
+        differing = comparable_problems([("baseline", baseline)], [("candidate", candidate)], allowed)
     if differing or incomplete or baseline is None or candidate is None:
-        report = {"comparable": False, "differing": sorted(differing),
-                      "incomplete": sorted(incomplete)}
+        report = {"comparable": False,
+                  "differing": sorted({field for field, _ in differing}),
+                  "problems": [message for _, message in differing],
+                  "incomplete": sorted(incomplete)}
         if options.out:
             write_json(Path(options.out), report)
         print(json.dumps(report, indent=2))
@@ -1976,11 +2464,7 @@ def command_compare(options: argparse.Namespace) -> int:
     base_wall = baseline["wall_s"]
     cand_wall = candidate["wall_s"]
     if base_wall is None or cand_wall is None:
-        report = {"comparable": False, "differing": [], "incomplete": ["missing wall_s"]}
-        if options.out:
-            write_json(Path(options.out), report)
-        print(json.dumps(report, indent=2))
-        return 1
+        raise CampaignError("eligible evidence lacks wall_s")
     gate_deltas: dict[str, float] = {}
     for name, base_gate in baseline["gates"].items():
         cand_gate = candidate["gates"].get(name)
@@ -2009,6 +2493,9 @@ def command_compare(options: argparse.Namespace) -> int:
 class OpenAttemptRun(TypedDict):
     run_id: str
     side: str
+    phase: str
+    state: str
+    observation: str
     branch: str | None
     head: str | None
 
@@ -2016,6 +2503,7 @@ class OpenAttemptRun(TypedDict):
 class OpenAttemptSummary(TypedDict):
     attempt: int
     status: str
+    lineage: str
     base: str
     candidate: str
     runs: list[OpenAttemptRun]
@@ -2038,7 +2526,8 @@ def summarize_run(run: RunRecord, branches: dict[str, BranchRecord]) -> OpenAtte
         known = branches.get(branch)
         if known is not None:
             head = known["head"]
-    return {"run_id": run["run_id"], "side": run["side"], "branch": branch, "head": head}
+    return {"run_id": run["run_id"], "side": run["side"], "phase": run["phase"], "state": run["state"],
+            "observation": run["observation"], "branch": branch, "head": head}
 
 
 def summarize_experiment(entry: ExperimentRecord) -> ExperimentSummary:
@@ -2050,11 +2539,12 @@ def summarize_experiment(entry: ExperimentRecord) -> ExperimentSummary:
             break
     open_attempts: list[OpenAttemptSummary] = []
     for item in entry["attempts"]:
-        if item["status"] in FINAL + ("rejected-stale", "invalid",):
+        if item["status"] in CLOSED:
             continue
         open_attempts.append({
             "attempt": item["attempt"],
             "status": item["status"],
+            "lineage": item["lineage"]["status"],
             "base": item["base_revision"],
             "candidate": item["candidate_revision"],
             "runs": [summarize_run(run, entry["branches"]) for run in item["runs"]],
@@ -2114,9 +2604,11 @@ def command_context(options: argparse.Namespace) -> int:
             lines.append(
                 "  attempt " + str(attempt["attempt"]) + " " + attempt["status"]
                 + ": base " + attempt["base"][:12] + " candidate " + attempt["candidate"][:12]
+                + ", lineage " + attempt["lineage"]
             )
             for run in attempt["runs"]:
-                handle = run["run_id"] + " (" + run["side"] + ")"
+                handle = (run["run_id"] + " (" + run["side"] + ", " + run["phase"] + ", " + run["state"]
+                          + ") provider " + run["observation"])
                 if run["branch"] is not None:
                     head = run["head"] if run["head"] is not None else "unknown"
                     handle += " on branch " + run["branch"] + "@" + head[:12]
@@ -2140,10 +2632,12 @@ def command_context(options: argparse.Namespace) -> int:
         lines.append(
             "combination into " + item["into"] + " from "
             + "+".join(source["experiment"] for source in item["composition_of"])
-            + ": " + item["status"] + ", remeasure before trusting it"
+            + ": " + item["status"]
+            + (", remeasure before trusting it" if item["needs_remeasure"] else ", confirmed")
             + " candidate " + item["candidate_revision"][:12]
         )
-    lines.append("next: reconcile remote runs, branches, and PRs before dispatching anything new.")
+    lines.append("next: refresh pending runs from their provider handles, reconcile branches and PRs, "
+                 "then dispatch only what is missing.")
     print("\n".join(lines))
     return 0
 
@@ -2191,8 +2685,9 @@ def build_parser() -> argparse.ArgumentParser:
     branch.add_argument("--parent", default=None)
     branch.add_argument("--merge-revision", default=None)
     branch.add_argument("--stack-trunk", default=None)
-    branch.add_argument("--stack-registered", choices=["true", "false", "unknown"], default="unknown")
-    branch.add_argument("--frozen", default="false")
+    branch.add_argument("--stack-registered", choices=["true", "false", "unknown"], default=None)
+    branch.add_argument("--frozen", choices=["true", "false"], default=None)
+    branch.add_argument("--clear-pull-request", action="store_true", help="drop recorded PR and stack metadata")
     branch.set_defaults(function=command_set_branch)
 
     propose = sub.add_parser("propose", help="propose a candidate against the accepted revision")
@@ -2241,6 +2736,7 @@ def build_parser() -> argparse.ArgumentParser:
     confirm.add_argument("--improvement-rel", type=float, default=0.05)
     confirm.add_argument("--improvement-abs", type=float, default=0.0)
     confirm.add_argument("--equivalence-rel", type=float, default=0.0)
+    confirm.add_argument("--samples", type=int, default=3, help="confirmation runs per side the decision uses (default 3)")
     confirm.set_defaults(function=command_register_confirmation)
 
     collect = sub.add_parser("collect", help="normalize provider dumps into evidence")
@@ -2269,6 +2765,9 @@ def build_parser() -> argparse.ArgumentParser:
     collect.add_argument("--shards", default=None)
     collect.add_argument("--components", default=None)
     collect.add_argument("--metrics", default=None)
+    collect.add_argument("--expected-work", default=None, help="JSON {\"jobs\": [glob or [alternatives]]} that must succeed")
+    collect.add_argument("--executed-tests", default=None, help="JSON list of executed test IDs")
+    collect.add_argument("--correctness", default=None, help="JSON {\"oracle\": NAME, \"passed\": BOOL}")
     collect.set_defaults(function=command_collect)
 
     compare = sub.add_parser("compare", help="judge two evidence files comparable or not")
@@ -2291,7 +2790,8 @@ def build_parser() -> argparse.ArgumentParser:
     resolve = sub.add_parser("resolve-combination", help="close a proposed combination")
     resolve.add_argument("--record", required=True)
     resolve.add_argument("--index", type=int, required=True)
-    resolve.add_argument("--verdict", required=True)
+    resolve.add_argument("--verdict", choices=["selected", "rejected"], required=True)
+    resolve.add_argument("--attempt", type=int, default=None, help="accepted confirmation attempt that measured the composition")
     resolve.add_argument("--reason", default=None)
     resolve.set_defaults(function=command_resolve_combination)
 

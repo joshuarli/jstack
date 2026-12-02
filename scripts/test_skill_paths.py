@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import override
 
 ROOT = Path(__file__).resolve().parent.parent
 CLI = ROOT / "scripts/skill-paths"
@@ -12,7 +13,7 @@ WORK = ROOT / ".work/tmp"
 
 
 class Repo:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path) -> None:
         self.root = root
         root.mkdir()
         self.git("init", "-q", "-b", "main")
@@ -46,7 +47,8 @@ def skill_md(name: str, extra: str) -> str:
 
 
 class SkillPathsTests(unittest.TestCase):
-    def setUp(self):
+    @override
+    def setUp(self) -> None:
         WORK.mkdir(parents=True, exist_ok=True)
         self.tmp = Path(tempfile.mkdtemp(dir=WORK))
         self.repo = Repo(self.tmp / "repo")
@@ -57,17 +59,19 @@ class SkillPathsTests(unittest.TestCase):
         self.repo.commit()
         self.repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
 
-    def tearDown(self):
+    @override
+    def tearDown(self) -> None:
         subprocess.run(("rm", "-rf", str(self.tmp)), check=True)
 
-    def run_cli(self, *args: str) -> list[dict]:
+    def run_cli(self, *args: str) -> list[dict[str, object]]:
         result = subprocess.run(
-            (sys.executable, "-I", str(CLI), "--json", *args), cwd=self.repo.root, capture_output=True, text=True
+            (sys.executable, "-I", str(CLI), "--json", *args), cwd=self.repo.root, capture_output=True, text=True,
+            check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         return [{"skill": item["skill"], "files": item["files"]} for item in json.loads(result.stdout)]
 
-    def test_matches_committed_staged_and_untracked_changes_since_the_merge_base(self):
+    def test_matches_committed_staged_and_untracked_changes_since_the_merge_base(self) -> None:
         self.repo.git("checkout", "-q", "-b", "work")
         self.repo.write("tests/sub/test_new.py", "def test_new(): pass\n")
         self.repo.commit()
@@ -86,7 +90,7 @@ class SkillPathsTests(unittest.TestCase):
             ],
         )
 
-    def test_ignores_commits_on_the_base_after_the_branch_point(self):
+    def test_ignores_commits_on_the_base_after_the_branch_point(self) -> None:
         self.repo.git("checkout", "-q", "-b", "work")
         self.repo.git("checkout", "-q", "main")
         self.repo.write("conftest.py", "\n")
@@ -97,7 +101,7 @@ class SkillPathsTests(unittest.TestCase):
         self.assertEqual(self.run_cli(), [])
         self.assertEqual(self.run_cli("conftest.py"), [{"skill": "python-testing", "files": ["conftest.py"]}])
 
-    def test_reads_extra_skill_roots(self):
+    def test_reads_extra_skill_roots(self) -> None:
         extra = self.tmp / "extra"
         (extra / "shell").mkdir(parents=True)
         (extra / "shell/SKILL.md").write_text(skill_md("shell", 'paths: "**/*.sh"'))

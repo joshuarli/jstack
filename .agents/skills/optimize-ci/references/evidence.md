@@ -49,28 +49,61 @@ still running.
 
 ## Resolution and identity
 
-The collector preserves provider identities before reducing them:
-repository, run, attempt, job, check suite and check run, status,
-reporting integration, SHAs, timestamps, and collection source. Duplicate
-pages and rows from a different revision are rejected, not deduplicated
-away: a repeated page never completes a collection.
+Observation identity comes from the provider receipts, not from caller
+labels. Every jobs row must carry its job `id`, `run_id`, `run_attempt`,
+`head_sha`, and `run_url`; the collector derives the repository from
+`run_url` and treats `--repo`, `--run-id`, `--run-attempt`, and `--head`
+as selectors that must match those receipts. The designated execution is
+the latest attempt of the selected run. Its identity (repository, run,
+attempt, head, job IDs, and first job creation time) is recorded under
+`provider`, and the retained job summaries keep the same fields, so
+`check_evidence` re-derives the identity and rejects a file whose labels
+disagree with its receipts. Relabeling one raw dump cannot produce a
+second sample: the collector refuses the mismatched selector, and the
+campaign record refuses a second run label for the same
+repository/run/attempt. A genuine rerun is a new attempt and a new
+observation. `--trigger` must not be later than the designated run's
+first job.
 
-Each required gate resolves the relevant attempt first, then judges its
-conclusion. A newer queued or running check supersedes an older success;
-retries stay as separate attempts while duplicate API representations of
-one attempt join into it. Gates sharing a context but constrained to
-different Apps stay distinct.
+Completeness is judged per provider collection. Each jobs page must
+belong to one run; pages of one run must agree on `total_count`, and that
+total applies only to that run's rows. Check runs and statuses are one
+collection each for the head. A jobs or check-runs dump without
+`total_count` (or `--total-jobs`/`--total-checks`) is incomplete; the
+statuses endpoint returns no total, so a statuses list counts as complete
+unless `--total-statuses` says otherwise. Duplicate pages and rows from a different
+revision are rejected, not deduplicated away: a repeated page never
+completes a collection, and rows from another run never fill a missing
+page.
+
+Each required gate resolves the governing observation first, then judges
+its conclusion. Actions jobs and GitHub Actions check runs share one ID
+sequence; a job and the check run with the same ID are one observation,
+while a retry keeps its own ID and stays a separate attempt. Within one
+sequence and App, the highest ID governs, so a newer queued check with no
+start time still supersedes an older success. When the receipts lack the
+IDs needed to order a non-terminal observation, the gate is `unresolved`,
+never green. Gates sharing a context but constrained to different Apps
+stay distinct.
 
 Four facts stay separate in the evidence record:
 
 - All required results are known (`results_known`).
 - All required results are acceptable (`acceptable`).
 - Every required completion time is known (`completions_known`).
-- The intended work actually ran (`work_executed`; a skipped gate fails this
-  even when skipping was correct).
+- The intended work actually ran (`work_executed`).
 
 One `complete_run` boolean cannot carry all four; the record keeps each,
-and a comparison requires the first three.
+and a comparison requires all four.
+
+`work_executed` is bound to an expected-work contract passed with
+`--expected-work`: a JSON object whose `jobs` list names job-name globs
+that must succeed in the designated attempt. A list entry may itself be a
+list of alternatives, which covers legitimately conditional or mutually
+exclusive jobs. A successful aggregate gate does not establish execution:
+if every alternative of an entry was skipped, `work_executed` is false.
+Without a contract it is `null` (unknown), and unknown work is not
+comparable. The contract's digest must match across all compared samples.
 
 ## Normalization
 
@@ -109,10 +142,13 @@ every required final gate; otherwise latency stays unknown.
 
 Two evidence files are comparable only when each carries complete
 required provenance (scenario, contract digest, runner class, head, and
-provider repo and run identity), shares the scenario, contract, runner,
-and repo, and has no unobserved gates or incomplete sources. Missing
-provenance is incompatible, not merely unrecorded. One shared validation
-serves `compare`, run admission, and `decide`, so the advisory command
+receipt-derived provider identity), has every collection complete, no
+unobserved or failed gates, and proven executed work; and when together
+they share the scenario, contract, runner, repository, and expected-work
+digest, are distinct provider executions, and differ only in declared
+treatments. Missing provenance is incompatible, not merely unrecorded.
+`compare` and `decide` call the same two predicates (per-sample
+eligibility and cross-sample comparability), so the advisory command
 cannot bless what the decision command rejects.
 
 Declare a treatment explicitly when the experiment changes it: shard
@@ -123,10 +159,14 @@ provider-derived metric and cannot be overridden by caller metrics; every
 metric must be a finite number, and wall time must be a nonnegative
 duration.
 
-For sharding comparisons, also compare the union of executed test IDs and
-the duplication policy. For selection comparisons, the evidence must also
-name the independent correctness oracle and the representative
-changed-file scenarios it covered.
+A declared treatment carries its correctness check. When `shards`
+differs, every sample must record its executed test identities
+(`--executed-tests`, a JSON list of test IDs) and the digests must match:
+re-sharding may move tests but not drop them. When `selection` differs,
+every candidate sample must record a passing correctness oracle
+(`--correctness`, `{"oracle": NAME, "passed": true}`) naming the
+independent check and the changed-file scenarios it covered. The tool
+records and enforces the oracle's verdict; it does not run the oracle.
 
 ## Screening and confirmation intervals
 
@@ -136,5 +176,5 @@ Screening may use a small default sample count to find candidates. The
 decision rule for accepting a candidate requires the improvement
 interval's lower bound to exceed the practical improvement threshold; an
 interval that merely excludes zero but sits inside the threshold is
-`inconsequent`, not a win. Confirmation uses a fresh, predetermined sample
-plan recorded before it runs.
+`inconclusive`, not a win. Confirmation uses a fresh, predetermined sample
+plan recorded before it runs; see the campaign reference.

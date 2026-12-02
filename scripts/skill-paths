@@ -27,7 +27,7 @@ class Skill:
 
 
 def git(root: Path, *args: str) -> str:
-    result = subprocess.run(("git", "-C", str(root), *args), capture_output=True, text=True)
+    result = subprocess.run(("git", "-C", str(root), *args), capture_output=True, text=True, check=False)
     if result.returncode != 0:
         raise Failure(f"git {' '.join(args)}: {result.stderr.strip()}")
     return result.stdout
@@ -35,7 +35,7 @@ def git(root: Path, *args: str) -> str:
 
 def default_upstream(root: Path) -> str:
     for ref in ("refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/remotes/origin/master"):
-        if subprocess.run(("git", "-C", str(root), "rev-parse", "-q", "--verify", ref), capture_output=True).returncode == 0:
+        if subprocess.run(("git", "-C", str(root), "rev-parse", "-q", "--verify", ref), capture_output=True, check=False).returncode == 0:
             return ref
     raise Failure("no origin/HEAD, origin/main, or origin/master; pass --base")
 

@@ -94,15 +94,16 @@ def strip_fences(text: str) -> str:
 
 
 def public_tree_findings(root: Path) -> list[tuple[Path, str]]:
-    prefix = subprocess.run(("git", "rev-parse", "--show-prefix"), cwd=root, capture_output=True)
+    prefix = subprocess.run(("git", "rev-parse", "--show-prefix"), cwd=root, capture_output=True, check=False)
     if prefix.returncode or prefix.stdout.strip():
         return [(root, "public-tree check requires a Git checkout root")]
 
-    index = subprocess.run(("git", "ls-files", "--cached", "-z"), cwd=root, capture_output=True)
+    index = subprocess.run(("git", "ls-files", "--cached", "-z"), cwd=root, capture_output=True, check=False)
     keys = subprocess.run(
         ("git", "grep", "--cached", "-IlzE", "-e", PRIVATE_KEY_HEADER, "--"),
         cwd=root,
         capture_output=True,
+        check=False,
     )
     if index.returncode or keys.returncode not in (0, 1):
         return [(root, "could not inspect the Git index for public-tree checks")]
@@ -162,7 +163,7 @@ def main() -> int:
         if fields.get("name") != name:
             fail("frontmatter", skill_md, 2, f"name {fields.get('name')!r} does not match directory {name!r}")
         description = fields.get("description")
-        if not description:
+        if description is None or description == "":
             fail("frontmatter", skill_md, 3, "description is empty")
         else:
             listed_desc_bytes += 0 if fields.get("disable-model-invocation") == "true" else len(description.encode())
@@ -310,7 +311,7 @@ def main() -> int:
                     fail("standards", path.relative_to(root), 1, "standard is not in standards.list")
         result = subprocess.run(
             (sys.executable, str(root / "scripts/standards"), "--dir", str(standards_dir), "check"),
-            capture_output=True, text=True,
+            capture_output=True, text=True, check=False,
         )
         if result.returncode:
             for message in (result.stderr or result.stdout).splitlines():

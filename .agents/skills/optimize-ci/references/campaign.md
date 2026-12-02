@@ -53,7 +53,10 @@ one more fix destroys the comparison it was meant to finish. A frozen
 branch keeps accepting evidence about its recorded revision, but its
 recorded head and base are immutable; moving them while an attempt that
 references the branch is still open is refused, and every past
-composition stays in the branch history.
+composition stays in the branch history. `set-branch` changes only the
+fields it is given: freezing, unfreezing, or updating one PR field keeps
+the rest of the PR and stack metadata, and `--clear-pull-request` is the
+only way to drop it.
 
 Separate checkout isolation from service isolation. A worktree isolates
 source edits; it does not isolate a service benchmark. Two experiments on
@@ -71,12 +74,37 @@ propose the new candidate revision, or evaluate the stale line with
 `--as-branch` as an independent family. There is no in-place rebase: a
 stale candidate stays ineligible until a genuinely rebased or composed
 candidate arrives with its own identity. `propose --repo` verifies the
-claimed base-to-candidate lineage with read-only Git inspection.
+claimed base-to-candidate lineage with read-only Git inspection and binds
+the result (`verified`; `rejected` when the candidate does not descend
+from the base; `unverified` without `--repo` or when Git cannot resolve a
+revision) to
+that exact base and candidate in the attempt.
+
+Attempt states and the commands each admits:
+
+| State | `record-run` | `decide` screening | `register-confirmation` | `decide` confirmation |
+| --- | --- | --- | --- | --- |
+| `proposed`, `measured` | yes | yes | no | no |
+| `selected` | no | stored result only | yes, with verified lineage | no |
+| `confirming` | yes (confirmation phase) | no | no | yes |
+| `accepted`, `not-selected` | no | stored result only | no | stored result only |
+| `rejected-stale`, `invalid` | no | no | no | no |
+
+`rejected-stale` and `invalid` are terminal: evidence, decisions, and
+confirmation are refused, and a rebuilt candidate needs a new attempt.
+Only a verified lineage can enter confirmation, so an unverified attempt
+can screen but never move the accepted revision.
 
 Combining accepted changes means composing them into one candidate
-revision, verifying it contains each source's accepted revision, and
-measuring that composition. No accepted change disappears silently: a
-superseded or rejected proposal stays in the record with its reason.
+revision, verifying it contains each source's accepted revision
+(`combine --repo`), and measuring that composition: propose the composed
+revision on the target experiment and confirm it.
+`resolve-combination --verdict selected --attempt N` requires attempt N
+to be the accepted confirmation of exactly that base and composed
+revision, every source's containment to be verified, and every other
+source's accepted revision to be unchanged; only then does it clear
+`needs_remeasure`. No accepted change disappears silently: a superseded
+or rejected proposal stays in the record with its reason.
 
 ## Screening versus confirmation
 
@@ -84,10 +112,17 @@ Default-sized samples discover candidates. Choosing among many hypotheses
 on noisy evidence selects the luckiest result, not the best change.
 Screening selects a candidate; it never advances the accepted revision.
 Confirmation is a separate, preregistered plan: `register-confirmation`
-records the policy and timestamp first, and `decide --plan confirmation`
-only counts observations recorded after registration. Screening evidence
-never doubles as confirmation evidence, and only confirmation can move
-the accepted revision.
+records the policy, the per-side sample count (`--samples`, at least
+three for wall time), and the timestamp first. Each run gets its phase
+when it is first recorded, and a refresh keeps it, so re-attaching a
+screening receipt never turns it into confirmation evidence. A
+confirmation run must be a provider execution created after
+registration and not already recorded in the attempt.
+`decide --plan confirmation` uses exactly the first registered number of
+confirmation runs per side, waits (`pending`) until they exist and have
+finished, and finalizes: anything but `better` is `not-selected`, so
+adding samples until a win appears is not possible. Only confirmation
+can move the accepted revision.
 
 The decision rule requires the improvement interval's lower bound to
 exceed the practical improvement threshold, not merely to exclude zero.
@@ -130,8 +165,8 @@ Passing CI and winning an experiment are separate milestones.
 
 ## Budgets
 
-The record accounts run spending per experiment; it does not reserve CI
-capacity. `status` flags an experiment that spent past its budget instead
+The record accounts run spending per experiment when a run handle is
+first recorded, pending or not; it does not reserve CI capacity. `status` flags an experiment that spent past its budget instead
 of refusing further writes, so overspend stays visible. Reserving
 capacity happens outside the tool, before the coordinator dispatches: the
 record is the receipt, not the reservation.
@@ -151,9 +186,18 @@ treat that integration as untested until a live run exercises it.
 
 ## Resume
 
+Record a run as soon as it is dispatched: `record-run` accepts evidence
+whose gates are still running and stores it as `pending`, with its
+provider repository, run, and attempt. Refresh it under the same run
+label as it progresses; the observation, side, and phase cannot change,
+and once it is `complete` (and eligible) or `failed` its evidence is
+fixed. Pending runs never enter a statistical decision: `decide` reports
+`pending` until they settle, and a failed run makes the decision invalid.
+
 On resume, the coordinator reconciles known remote runs, branches, and
-PRs before dispatching anything. It reattaches to an existing run rather
-than dispatching a duplicate. Canceling a local process is not canceling
+PRs before dispatching anything. `context` lists every open attempt's run
+handles with their phase, state, and provider identity, so it refreshes
+in-flight runs instead of dispatching duplicates. Canceling a local process is not canceling
 a remote workflow. `scripts/ci-campaign status` prints the continuation
 brief: accepted revisions, open attempts, pending work, and the next
 command.

@@ -79,7 +79,9 @@
      "started_at": "2026-12-01T23:42:18Z",
      "completed_at": "2026-12-01T23:42:18Z"
     }
-   ]
+   ],
+   "run_id": 46772246417,
+   "run_url": "https://api.github.com/repos/joshuarli/jstack/actions/runs/46772246417"
   }
  ]
 }
