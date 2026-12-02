@@ -19,7 +19,11 @@ Each experiment records at least:
 
 - Hypothesis and expected mechanism: which work disappears or overlaps.
 - Baseline, candidate, and parent SHAs: exactly what is being compared.
-- Scenario and evaluation-contract digest: what the comparison means.
+- Scenario and evaluation-contract digest: what the comparison means. The
+  first recorded run pins the experiment's required-gate policy
+  (`gate_policy`, the (context, App) pairs it must finish). `record-run`
+  and `decide` refuse evidence whose policy differs, so changing the
+  finish line requires a new experiment and contract.
 - Owned paths and shared resources: what the worker may touch and reserve.
 - Dependencies and competing alternatives: prerequisites versus mutually
   exclusive ideas.
@@ -117,7 +121,13 @@ three for wall time), and the timestamp first. Each run gets its phase
 when it is first recorded, and a refresh keeps it, so re-attaching a
 screening receipt never turns it into confirmation evidence. A
 confirmation run must be a provider execution created after
-registration and not already recorded in the attempt.
+registration and not already recorded in the attempt. A partial jobs
+listing only gives a provisional creation time, so this freshness rule is
+checked when a run is first recorded, again on every refresh, and again
+at the decision. A refresh that reveals an execution from before
+registration keeps the receipt for audit, but the run becomes
+`ineligible`: it is settled, does not count toward the registered
+samples, and the decision refuses it.
 `decide --plan confirmation` uses exactly the first registered number of
 confirmation runs per side, waits (`pending`) until they exist and have
 finished, and finalizes: anything but `better` is `not-selected`, so

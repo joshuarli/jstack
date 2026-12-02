@@ -5,10 +5,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import override
+from typing import ClassVar, override
 
 
 type TestJson = dict[str, TestJson] | list[TestJson] | str | int | float | bool | None
@@ -23,7 +26,7 @@ SHA_A = "a" * 40
 SHA_B = "b" * 40
 SHA_C = "c" * 40
 REPO = "example/repo"
-WORK_SPEC: TestObject = {"jobs": ["backend test (*)"]}
+WORK_SPEC: TestObject = {"jobs": [{"match": "backend test (*)", "instances": 1}]}
 
 SENTRY_HEAD = "4326f15b05ed36cc5ca0ec9522cc63bee5a9d151"
 JSTACK_HEAD = "179ca0c8a8fe5e263891d44b574c422854cae693"
@@ -123,7 +126,12 @@ def write_evidence(path: Path, wall: float, head: str = SHA_A, run: int = 1,
                              "created_at": created_at, "job_ids": [run * 10]},
                 "collections": [{"endpoint": "jobs", "scope": repo + "/actions/runs/" + str(run),
                                  "total": 1, "rows": 1, "complete": True}],
-                "gates": {},
+                "gates": {"Backend": {
+                    "context": "Backend", "required_app": "github-actions",
+                    "state": "success" if complete else "running", "observations": [], "attempts": 0,
+                    "completed_at": created_at if complete else None, "duration_s": None,
+                    "via": "actions" if complete else None,
+                }},
                 "constituents": {"jobs": [job], "skipped_jobs": [], "check_runs": []},
                 "unobserved": [] if complete else ["Backend"],
                 "failed": [],
@@ -166,7 +174,7 @@ class ProviderRun:
 
     def __init__(self, tmp: Path, prefix: str, head: str, wall: float, run: int,
                  repo: str = REPO, test_conclusion: str = "success",
-                 gate_status: str = "completed") -> None:
+                 gate_status: str = "completed", downstream_wall: float | None = None) -> None:
         self.tmp = tmp
         self.prefix = prefix
         self.head = head
@@ -188,11 +196,17 @@ class ProviderRun:
             "conclusion": job["conclusion"], "started_at": job["started_at"],
             "completed_at": job["completed_at"], "app": {"slug": "github-actions"},
         } for job in jobs]
+        required: list[TestJson] = [{"context": "Backend", "app": "github-actions"}]
+        if downstream_wall is not None:
+            checks.append({"id": run * 10 + 9, "name": "downstream", "head_sha": head, "status": "completed",
+                           "conclusion": "success", "started_at": iso_moment(self.trigger, 1),
+                           "completed_at": iso_moment(self.trigger, downstream_wall), "app": {"slug": "external-ci"}})
+            required.append({"context": "downstream", "app": "external-ci"})
         job_rows: list[TestJson] = list(jobs)
         self.jobs = self.write("jobs", {"total_count": len(jobs), "jobs": job_rows})
         self.checks = self.write("checks", {"total_count": len(checks), "check_runs": checks})
         self.statuses = self.write("statuses", [])
-        self.required = self.write("required", [{"context": "Backend", "app": "github-actions"}])
+        self.required = self.write("required", required)
         self.work = self.write("work", WORK_SPEC)
 
     def write(self, name: str, value: TestJson) -> Path:
@@ -466,7 +480,7 @@ class CollectTest(unittest.TestCase):
         entries = json.loads((FIXTURES / "sentry-required.json").read_text())
         entries.append({"context": "backend migration tests", "app": "github-actions"})
         required.write_text(json.dumps(entries))
-        work = self.write("work.json", {"jobs": ["backend test (*)", "select tests"]})
+        work = self.write("work.json", {"jobs": [{"match": "backend test (*)", "instances": 3}, "select tests"]})
         result = self.sentry_collect(out, "--expected-work", str(work), required=required)
         self.assertEqual(result.returncode, 0, result.stderr)
         evidence = as_test_object(json.loads(out.read_text()), "evidence")
@@ -783,14 +797,16 @@ class CollectTest(unittest.TestCase):
         self.assertEqual(navigate(evidence, "gates", "Backend", "state"), "success")
         self.assertTrue(evidence["complete_run"])
         self.assertEqual(navigate(evidence, "work", "executed"), False)
-        self.assertEqual(navigate(evidence, "work", "missing"), ["backend test (*)"])
+        self.assertEqual(navigate(evidence, "work", "missing"),
+                         ["backend test (*): 0 of 1 expected instances succeeded (backend test (0) skipped)"])
         self.assertEqual(navigate(evidence, "readiness", "work_executed"), False)
         unknown = self.collect_rows(jobs, [], "100")
         self.assertIsNone(navigate(unknown, "work", "executed"))
 
     def test_conditional_skip_satisfies_an_alternative(self) -> None:
         out = self.tmp / "evidence.json"
-        work = self.write("work.json", {"jobs": [["backend migration tests", "backend test (*)"]]})
+        work = self.write("work.json", {"jobs": [["backend migration tests",
+                                                  {"match": "backend test (*)", "instances": 3}]]})
         result = self.sentry_collect(out, "--expected-work", str(work))
         self.assertEqual(result.returncode, 0, result.stderr)
         evidence = as_test_object(json.loads(out.read_text()), "evidence")
@@ -1468,6 +1484,610 @@ class FullCampaignTest(CampaignTest):
         decided = self.decide()
         self.assertEqual(self.result_of(decided), "invalid", decided.stdout)
         self.assertIn("expected work did not execute", decided.stdout)
+
+
+def jobs_page(rows: list[TestObject], total: int) -> TestObject:
+    listed: list[TestJson] = list(rows)
+    return {"total_count": total, "jobs": listed}
+
+
+class GatePolicyTest(CampaignTest):
+    def collect_provider(self, label: str, head: str, wall: float, downstream: bool) -> Path:
+        self.next_run += 1
+        provider = ProviderRun(self.tmp, label, head, wall, run=self.next_run,
+                               downstream_wall=100.0 if downstream else None)
+        if not downstream:
+            provider.required.write_text(json.dumps([{"context": "Backend", "app": "github-actions"}]))
+        out = self.tmp / ("evidence-" + label + ".json")
+        collected = provider.collect(out)
+        self.assertEqual(collected.returncode, 0, collected.stderr)
+        return out
+
+    def test_dropping_a_required_gate_is_not_a_comparable_improvement(self) -> None:
+        baseline = self.collect_provider("baseline", SHA_A, 20.0, downstream=True)
+        candidate = self.collect_provider("candidate", SHA_B, 20.0, downstream=False)
+        self.assertEqual(field_float(json.loads(baseline.read_text()), "wall_s"), 100.0)
+        self.assertEqual(field_float(json.loads(candidate.read_text()), "wall_s"), 20.0)
+
+        result = run_cli(self.tmp, "compare", "--baseline", str(baseline), "--candidate", str(candidate))
+
+        self.assertEqual(result.returncode, 1, result.stdout)
+        report = json.loads(result.stdout)
+        self.assertFalse(report["comparable"])
+        self.assertIn("gate_policy", json.dumps(report))
+
+    def test_the_experiment_contract_pins_the_required_gates(self) -> None:
+        self.init_campaign()
+        self.add_experiment()
+        self.assertEqual(self.propose(SHA_B, SHA_A).returncode, 0)
+        full = self.collect_provider("baseline-1", SHA_A, 20.0, downstream=True)
+        self.assertEqual(self.record_run(1, "baseline-1", "baseline", full).returncode, 0)
+        policy = navigate_list(self.load_record(), "experiments", "setup", "gate_policy")
+        self.assertEqual(policy, [{"context": "Backend", "app": "github-actions"},
+                                  {"context": "downstream", "app": "external-ci"}])
+        narrow = self.collect_provider("candidate-1", SHA_B, 20.0, downstream=False)
+
+        result = self.record_run(1, "candidate-1", "candidate", narrow)
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("a different finish line needs a new experiment", result.stdout)
+        self.assertEqual(len(navigate_list(self.attempt(1), "runs")), 1)
+
+    def test_decide_refuses_samples_whose_gates_left_the_contract(self) -> None:
+        self.init_campaign()
+        self.add_experiment()
+        self.assertEqual(self.propose(SHA_B, SHA_A).returncode, 0)
+        for side, head in (("baseline", SHA_A), ("candidate", SHA_B)):
+            for index in range(3):
+                label = side + "-" + str(index)
+                path = self.collect_provider(label, head, 20.0, downstream=True)
+                self.assertEqual(self.record_run(1, label, side, path).returncode, 0)
+        record = self.load_record()
+        experiment = as_test_object(navigate(record, "experiments", "setup"), "experiment")
+        experiment["gate_policy"] = [{"context": "Backend", "app": "github-actions"}]
+        self.record.write_text(json.dumps(record))
+
+        result = self.decide()
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("finish line", result.stdout + result.stderr)
+
+
+class WorkCoverageTest(unittest.TestCase):
+    @override
+    def setUp(self) -> None:
+        WORK.mkdir(parents=True, exist_ok=True)
+        self.tmp = Path(tempfile.mkdtemp(dir=WORK, prefix="ci-campaign-work-"))
+        self.addCleanup(lambda: shutil.rmtree(self.tmp, ignore_errors=True))
+
+    def collect(self, shards: list[str | None], spec: TestJson,
+                extra_jobs: list[TestObject] | None = None) -> subprocess.CompletedProcess[str]:
+        created = "2026-12-02T00:43:11Z"
+        rows = [job_row(10 + index, "backend test (" + str(index) + ")", SHA_A, 100, created, created, created,
+                        conclusion=conclusion) for index, conclusion in enumerate(shards) if conclusion is not None]
+        rows += extra_jobs or []
+        rows.append(job_row(90, "Backend", SHA_A, 100, created, "2026-12-02T00:43:20Z", "2026-12-02T00:43:25Z"))
+        jobs = self.tmp / "jobs.json"
+        jobs.write_text(json.dumps(jobs_page(rows, len(rows))))
+        checks = self.tmp / "checks.json"
+        checks.write_text(json.dumps({"total_count": 0, "check_runs": []}))
+        statuses = self.tmp / "statuses.json"
+        statuses.write_text("[]")
+        required = self.tmp / "required.json"
+        required.write_text(json.dumps([{"context": "Backend", "app": "github-actions"}]))
+        work = self.tmp / "work.json"
+        work.write_text(json.dumps(spec))
+        return run_cli(self.tmp, "collect", "--jobs", str(jobs), "--checks", str(checks), "--statuses", str(statuses),
+                       "--required", str(required), "--trigger", "2026-12-02T00:43:11Z",
+                       "--scenario", "backend-selected", "--repo", REPO, "--run-id", "100", "--head", SHA_A,
+                       "--expected-work", str(work), "--out", str(self.tmp / "evidence.json"))
+
+    def work(self, shards: list[str | None], spec: TestJson,
+             extra_jobs: list[TestObject] | None = None) -> TestObject:
+        result = self.collect(shards, spec, extra_jobs)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return as_test_object(navigate(json.loads((self.tmp / "evidence.json").read_text()), "work"), "work")
+
+    def test_a_partially_skipped_matrix_did_not_execute(self) -> None:
+        work = self.work(["success", "skipped"], {"jobs": [{"match": "backend test (*)", "instances": 2}]})
+
+        self.assertFalse(work["executed"])
+        self.assertEqual(work["missing"],
+                         ["backend test (*): 1 of 2 expected instances succeeded (backend test (1) skipped)"])
+
+    def test_an_omitted_matrix_instance_did_not_execute(self) -> None:
+        work = self.work(["success", None], {"jobs": [{"match": "backend test (*)", "instances": 2}]})
+
+        self.assertFalse(work["executed"])
+        self.assertEqual(work["missing"],
+                         ["backend test (*): 1 of 2 expected instances succeeded (1 matching jobs)"])
+
+    def test_the_full_matrix_executed(self) -> None:
+        work = self.work(["success", "success"], {"jobs": [{"match": "backend test (*)", "instances": 2}, "Backend"]})
+
+        self.assertTrue(work["executed"])
+
+    def test_a_job_family_must_state_its_instances(self) -> None:
+        result = self.collect(["success"], {"jobs": ["backend test (*)"]})
+
+        self.assertEqual(result.returncode, 2)
+        self.assertIn('"instances": N', result.stderr)
+
+    def test_a_conditional_alternative_still_satisfies_the_contract(self) -> None:
+        created = "2026-12-02T00:43:11Z"
+        migrations = job_row(50, "backend migration tests", SHA_A, 100, created, created, created)
+        spec: TestJson = {"jobs": [[{"match": "backend test (*)", "instances": 2}, "backend migration tests"]]}
+
+        self.assertTrue(self.work(["success", "skipped"], spec, [migrations])["executed"])
+        self.assertFalse(self.work(["success", "skipped"], spec)["executed"])
+
+
+class AttemptPaginationTest(unittest.TestCase):
+    @override
+    def setUp(self) -> None:
+        WORK.mkdir(parents=True, exist_ok=True)
+        self.tmp = Path(tempfile.mkdtemp(dir=WORK, prefix="ci-campaign-attempts-"))
+        self.addCleanup(lambda: shutil.rmtree(self.tmp, ignore_errors=True))
+
+    def attempt_rows(self, attempt: int, count: int) -> list[TestObject]:
+        created = "2026-12-02T00:4%d:11Z" % (attempt * 2)
+        rows = [job_row(attempt * 100 + index, "shard (" + str(index) + ")", SHA_A, 100, created, created,
+                        created, attempt=attempt) for index in range(1, count)]
+        rows.append(job_row(attempt * 100, "Backend", SHA_A, 100, created, created, created, attempt=attempt))
+        return rows
+
+    def collect(self, *pages: tuple[str, TestObject]) -> subprocess.CompletedProcess[str]:
+        args: list[str] = []
+        for index, (flag, page) in enumerate(pages):
+            path = self.tmp / ("page-%d.json" % index)
+            path.write_text(json.dumps(page))
+            args += [flag, str(path)]
+        checks = self.tmp / "checks.json"
+        checks.write_text(json.dumps({"total_count": 0, "check_runs": []}))
+        statuses = self.tmp / "statuses.json"
+        statuses.write_text("[]")
+        required = self.tmp / "required.json"
+        required.write_text(json.dumps([{"context": "Backend", "app": "github-actions"}]))
+        return run_cli(self.tmp, "collect", *args, "--checks", str(checks), "--statuses", str(statuses),
+                       "--required", str(required), "--trigger", "2026-12-02T00:40:00Z",
+                       "--scenario", "backend-selected", "--repo", REPO, "--run-id", "100", "--head", SHA_A,
+                       "--out", str(self.tmp / "evidence.json"))
+
+    def collections(self) -> list[tuple[str, str, int, bool]]:
+        evidence = json.loads((self.tmp / "evidence.json").read_text())
+        return [(field_str(item, "endpoint"), field_str(item, "scope"), int(field_float(item, "rows")),
+                 navigate(item, "complete") is True) for item in navigate_list(evidence, "collections")
+                if navigate(item, "endpoint") in ("jobs", "attempt_jobs")]
+
+    def test_old_attempt_rows_cannot_fill_a_missing_current_attempt_job(self) -> None:
+        first = self.attempt_rows(1, 3)
+        second = self.attempt_rows(2, 3)
+
+        as_all = self.collect(("--jobs", jobs_page(first, 3)), ("--jobs", jobs_page(second[:2], 3)))
+        self.assertEqual(as_all.returncode, 0, as_all.stderr)
+        self.assertEqual(self.collections(), [("jobs", REPO + "/actions/runs/100", 5, False)])
+        self.assertFalse(json.loads((self.tmp / "evidence.json").read_text())["complete_run"])
+
+        per_attempt = self.collect(("--attempt-jobs", jobs_page(first, 3)),
+                                   ("--attempt-jobs", jobs_page(second[:2], 3)))
+        self.assertEqual(per_attempt.returncode, 0, per_attempt.stderr)
+        self.assertEqual(self.collections(), [
+            ("attempt_jobs", REPO + "/actions/runs/100/attempts/1", 3, True),
+            ("attempt_jobs", REPO + "/actions/runs/100/attempts/2", 2, False),
+        ])
+        evidence = json.loads((self.tmp / "evidence.json").read_text())
+        self.assertEqual(navigate(evidence, "provider", "run_attempt"), 2)
+        self.assertFalse(evidence["complete_run"])
+
+    def test_complete_attempt_listings_and_all_attempt_listings_are_complete(self) -> None:
+        first = self.attempt_rows(1, 3)
+        second = self.attempt_rows(2, 3)
+
+        separate = self.collect(("--attempt-jobs", jobs_page(first, 3)), ("--attempt-jobs", jobs_page(second, 3)))
+        self.assertEqual(separate.returncode, 0, separate.stderr)
+        self.assertTrue(all(complete for *_, complete in self.collections()))
+
+        listing = self.collect(("--jobs", jobs_page(first + second[:1], 6)), ("--jobs", jobs_page(second[1:], 6)))
+        self.assertEqual(listing.returncode, 0, listing.stderr)
+        self.assertEqual(self.collections(), [("jobs", REPO + "/actions/runs/100", 6, True)])
+
+    def test_listing_kinds_and_attempt_boundaries_are_enforced(self) -> None:
+        first = self.attempt_rows(1, 2)
+        second = self.attempt_rows(2, 2)
+
+        mixed = self.collect(("--jobs", jobs_page(first, 4)), ("--attempt-jobs", jobs_page(second, 2)))
+        self.assertEqual(mixed.returncode, 2)
+        self.assertIn("mixes an all-attempt jobs listing", mixed.stderr)
+
+        spanning = self.collect(("--attempt-jobs", jobs_page(first + second, 4)))
+        self.assertEqual(spanning.returncode, 2)
+        self.assertIn("an attempt listing holds one attempt", spanning.stderr)
+
+
+class RefreshFreshnessTest(CampaignTest):
+    def confirmation_evidence(self, label: str, head: str, registered: datetime,
+                              partial: bool) -> Path:
+        self.next_run += 1
+        early = iso_moment(registered, -10)
+        late = iso_moment(registered, 5)
+        test = job_row(self.next_run * 10, "backend test (0)", head, self.next_run, early, early,
+                       iso_moment(registered, 20))
+        gate = job_row(self.next_run * 10 + 1, "Backend", head, self.next_run, late, late, iso_moment(registered, 30))
+        rows = [gate] if partial else [test, gate]
+        files: dict[str, TestJson] = {
+            "jobs": jobs_page(rows, 2),
+            "checks": {"total_count": 0, "check_runs": []},
+            "statuses": [],
+            "required": [{"context": "Backend", "app": "github-actions"}],
+            "work": WORK_SPEC,
+        }
+        paths: dict[str, Path] = {}
+        for name, value in files.items():
+            paths[name] = self.tmp / ("%s-%s-%s.json" % (label, "partial" if partial else "full", name))
+            paths[name].write_text(json.dumps(value))
+        out = self.tmp / ("evidence-%s-%s.json" % (label, "partial" if partial else "full"))
+        result = self.cli("collect", "--jobs", str(paths["jobs"]), "--checks", str(paths["checks"]),
+                          "--statuses", str(paths["statuses"]), "--required", str(paths["required"]),
+                          "--trigger", iso_moment(registered, -20), "--scenario", "backend-selected",
+                          "--repo", REPO, "--run-id", str(self.next_run), "--head", head,
+                          "--contract-digest", "contract-1", "--runner-class", "ubuntu-24.04-arm",
+                          "--expected-work", str(paths["work"]), "--out", str(out))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return out
+
+    def test_a_refresh_that_reveals_a_pre_registration_execution_is_ineligible(self) -> None:
+        repo, revision_a, revision_b, _ = self.git_campaign()
+        self.assertEqual(self.propose(revision_b, revision_a, "--repo", str(repo)).returncode, 0)
+        self.screen(1, revision_a, revision_b)
+        self.assertEqual(self.register(1).returncode, 0)
+        registered = datetime.fromisoformat(field_str(self.attempt(1), "confirmation", "registered_at"))
+        for side, head in (("baseline", revision_a), ("candidate", revision_b)):
+            for index in range(3):
+                label = "confirm-%s-%d" % (side, index)
+                partial = self.confirmation_evidence(label, head, registered, partial=True)
+                admitted = self.record_run(1, label, side, partial)
+                self.assertEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
+                self.next_run -= 1
+                full = self.confirmation_evidence(label, head, registered, partial=False)
+
+                refreshed = self.record_run(1, label, side, full)
+
+                self.assertEqual(refreshed.returncode, 1, refreshed.stdout)
+                self.assertIn("before confirmation was registered", refreshed.stdout)
+        runs = [as_test_object(run, "run") for run in navigate_list(self.attempt(1), "runs")]
+        confirmation = [run for run in runs if run["phase"] == "confirmation"]
+        self.assertEqual({run["state"] for run in confirmation}, {"ineligible"})
+
+        pending = self.decide(1, plan="confirmation")
+
+        self.assertEqual(self.result_of(pending), "pending", pending.stdout + pending.stderr)
+        self.assertEqual(self.attempt(1)["status"], "confirming")
+        self.assertEqual(self.accepted(), revision_a)
+
+        record = self.load_record()
+        first = navigate_list(record, "experiments", "setup", "attempts")[0]
+        for run in navigate_list(first, "runs"):
+            stored = as_test_object(run, "run")
+            if stored["state"] == "ineligible":
+                stored["state"] = "complete"
+        self.record.write_text(json.dumps(record))
+
+        forced = self.decide(1, plan="confirmation")
+
+        self.assertEqual(forced.returncode, 1)
+        self.assertIn("before confirmation was registered", forced.stdout + forced.stderr)
+        self.assertEqual(self.accepted(), revision_a)
+
+
+FETCH_RUN = 100
+FETCH_START = "2026-12-02T00:43:00Z"
+EXTERNAL_APP_ID = 66573
+
+
+def fetch_job(job_id: int, name: str) -> TestObject:
+    row = job_row(job_id, name, SHA_A, FETCH_RUN, "2026-12-02T00:43:11Z",
+                  "2026-12-02T00:43:20Z", "2026-12-02T00:44:20Z")
+    row.update({"runner_name": "runner-1", "html_url": None, "workflow_name": "backend"})
+    return row
+
+
+def check_run_node(database_id: int, name: str, app_id: int, slug: str) -> TestObject:
+    return {
+        "__typename": "CheckRun", "databaseId": database_id, "name": name,
+        "status": "COMPLETED", "conclusion": "SUCCESS",
+        "startedAt": "2026-12-02T00:43:20Z", "completedAt": "2026-12-02T00:45:00Z", "detailsUrl": None,
+        "checkSuite": {"databaseId": database_id + 1, "app": {"databaseId": app_id, "slug": slug, "name": slug},
+                       "workflowRun": None},
+    }
+
+
+def rollup_reply(nodes: list[TestJson], total: int, cursor: str | None) -> TestObject:
+    contexts: TestObject = {"totalCount": total, "pageInfo": {"hasNextPage": cursor is not None, "endCursor": cursor},
+                            "nodes": nodes}
+    return {"data": {"repository": {"object": {"statusCheckRollup": {"contexts": contexts}}}}}
+
+
+def github_routes(base: str) -> dict[str, TestObject]:
+    jobs_path = "repos/" + REPO + "/actions/runs/" + str(FETCH_RUN) + "/jobs"
+    second_page = "repositories/1/actions/runs/" + str(FETCH_RUN) + "/jobs?filter=all&per_page=100&page=2"
+    status: TestObject = {
+        "__typename": "StatusContext", "context": "deploy", "state": "ERROR", "targetUrl": None,
+        "createdAt": "2026-12-02T00:43:30Z", "updatedAt": "2026-12-02T00:44:00Z",
+        "creator": {"__typename": "Bot", "login": "deployer"},
+    }
+    rule: TestObject = {
+        "type": "required_status_checks", "ruleset_id": 9, "ruleset_source_type": "Repository",
+        "parameters": {"strict_required_status_checks_policy": False, "required_status_checks": [
+            {"context": "Backend", "integration_id": 15368},
+            {"context": "getsentry / backend", "integration_id": EXTERNAL_APP_ID},
+            {"context": "deploy"},
+        ]},
+    }
+    return {
+        "GET repos/" + REPO: {"body": {
+            "id": 1, "name": "repo", "full_name": REPO, "owner": {"login": "example"}, "private": False,
+            "default_branch": "main", "archived": False, "fork": False, "html_url": "https://github.invalid/" + REPO,
+        }},
+        "GET repos/" + REPO + "/actions/runs/" + str(FETCH_RUN): {"body": {
+            "id": FETCH_RUN, "name": "backend", "workflow_id": 5, "path": ".github/workflows/backend.yml",
+            "run_number": 7, "run_attempt": 1, "event": "pull_request", "status": "completed",
+            "conclusion": "success", "head_sha": SHA_A, "head_branch": "feature",
+            "created_at": FETCH_START, "updated_at": "2026-12-02T00:46:00Z", "run_started_at": FETCH_START,
+            "html_url": "https://github.invalid/run", "url": run_url(REPO, FETCH_RUN),
+            "pull_requests": [{"number": 3, "base": {"ref": "stacked-base", "sha": SHA_B},
+                               "head": {"ref": "feature", "sha": SHA_A}}],
+        }},
+        "GET " + jobs_path + "?filter=all&per_page=100": {
+            "headers": {"Link": "<" + base + "/" + second_page + '>; rel="next"'},
+            "body": {"total_count": 3, "jobs": [fetch_job(10, "Backend"), fetch_job(11, "select tests")]},
+        },
+        "GET " + second_page: {"body": {"total_count": 3, "jobs": [fetch_job(12, "backend test (1)")]}},
+        "POST graphql#None": {"body": rollup_reply(
+            [check_run_node(10, "Backend", 15368, "github-actions"),
+             check_run_node(900, "getsentry / backend", EXTERNAL_APP_ID, "getsantry")], 3, "c1")},
+        "POST graphql#c1": {"body": rollup_reply([status], 3, None)},
+        "GET repos/" + REPO + "/rules/branches/main?per_page=100": {"body": [rule]},
+        "GET repos/" + REPO + "/branches/main": {"body": {
+            "name": "main", "protected": True,
+            "protection": {"enabled": False, "required_status_checks": {
+                "enforcement_level": "off", "contexts": [], "checks": []}},
+        }},
+    }
+
+
+FAKE_GH = """#!{python}
+import json
+import sys
+from pathlib import Path
+
+here = Path(__file__).resolve().parent
+routes = json.loads((here / "routes.json").read_text())
+args = sys.argv[1:]
+position = args.index("--method")
+method, path = args[position + 1], args[position + 2]
+key = method + " " + path
+if path == "graphql":
+    key += "#" + str(json.loads(sys.stdin.read())["variables"].get("after"))
+with (here / "requests.log").open("a") as log:
+    log.write(key + "\\n")
+route = routes.get(key, {{"status": 404, "body": {{"message": "Not Found"}}}})
+status = route.get("status", 200)
+sys.stdout.write("HTTP/2.0 " + str(status) + " Fake\\n")
+for name, value in route.get("headers", {{}}).items():
+    sys.stdout.write(name + ": " + value + "\\r\\n")
+sys.stdout.write("Content-Type: application/json\\r\\n\\r\\n" + json.dumps(route["body"]))
+sys.exit(0 if status < 400 else 1)
+"""
+
+
+class FakeGitHub(BaseHTTPRequestHandler):
+    routes: ClassVar[dict[str, TestObject]]
+    seen: ClassVar[list[tuple[str, str | None]]]
+
+    def answer(self, key: str) -> None:
+        self.seen.append((key, self.headers.get("Authorization")))
+        route = self.routes.get(key, {"status": 404, "body": {"message": "Not Found"}})
+        status = route.get("status", 200)
+        self.send_response(status if isinstance(status, int) else 500)
+        headers = route.get("headers", {})
+        for name, value in (headers.items() if isinstance(headers, dict) else []):
+            self.send_header(name, str(value))
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps(route["body"]).encode())
+
+    def do_GET(self) -> None:
+        self.answer("GET " + self.path.lstrip("/"))
+
+    def do_POST(self) -> None:
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.answer("POST " + self.path.lstrip("/") + "#" + str(body["variables"].get("after")))
+
+    @override
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+class FetchTest(unittest.TestCase):
+    @override
+    def setUp(self) -> None:
+        WORK.mkdir(parents=True, exist_ok=True)
+        self.tmp = Path(tempfile.mkdtemp(dir=WORK, prefix="ci-campaign-fetch-"))
+        self.addCleanup(lambda: shutil.rmtree(self.tmp, ignore_errors=True))
+
+    def run_with(self, env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, str(CLI), *args], cwd=self.tmp, env=env,
+                              capture_output=True, text=True, timeout=120, check=False)
+
+    def fetch_with_gh(self, routes: dict[str, TestObject] | None = None) -> Path:
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir(exist_ok=True)
+        (bin_dir / "routes.json").write_text(json.dumps(routes or github_routes("https://api.github.com")))
+        gh = bin_dir / "gh"
+        gh.write_text(FAKE_GH.format(python=sys.executable))
+        gh.chmod(0o755)
+        out = self.tmp / "receipts.json"
+        result = self.run_with({"PATH": str(bin_dir)}, "fetch", "--repo", REPO, "--run-id", str(FETCH_RUN),
+                               "--out", str(out))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return out
+
+    def collect(self, receipts: Path, *extra: str, head: str = SHA_A) -> subprocess.CompletedProcess[str]:
+        return run_cli(self.tmp, "collect", "--receipts", str(receipts), "--scenario", "backend-selected",
+                       "--repo", REPO, "--run-id", str(FETCH_RUN), "--head", head,
+                       "--out", str(self.tmp / "evidence.json"), *extra)
+
+    def evidence(self) -> TestObject:
+        return as_test_object(json.loads((self.tmp / "evidence.json").read_text()), "evidence")
+
+    def edit_receipts(self, receipts: Path, change: Callable[[TestObject], None]) -> Path:
+        bundle = as_test_object(json.loads(receipts.read_text()), "receipts")
+        change(bundle)
+        receipts.write_text(json.dumps(bundle))
+        return receipts
+
+    def test_fetch_through_gh_feeds_collect(self) -> None:
+        receipts = self.fetch_with_gh()
+        bundle = json.loads(receipts.read_text())
+        self.assertEqual(bundle["transport"], "gh")
+        self.assertEqual(bundle["branch"], "main")
+        self.assertEqual([job["id"] for job in bundle["jobs"]["jobs"]], [10, 11, 12])
+        self.assertEqual(len(bundle["rollup"]["nodes"]), 3)
+        requests = (self.tmp / "bin/requests.log").read_text().splitlines()
+        self.assertNotIn("stacked-base", " ".join(requests))
+
+        result = self.collect(receipts)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        evidence = self.evidence()
+        self.assertEqual(evidence["trigger"], FETCH_START)
+        self.assertEqual(navigate(evidence, "gates", "Backend", "via"), "actions")
+        self.assertEqual(navigate(evidence, "gates", "getsentry / backend", "required_app"), "getsantry")
+        self.assertEqual(navigate(evidence, "gates", "getsentry / backend", "state"), "success")
+        self.assertEqual(navigate(evidence, "gates", "deploy", "state"), "failure")
+        self.assertEqual(evidence["failed"], ["deploy"])
+        self.assertFalse(evidence["complete_run"])
+        self.assertTrue(all(navigate(item, "complete") for item in navigate_list(evidence, "collections")))
+
+    def test_fetch_without_gh_uses_the_api_with_the_environment_token(self) -> None:
+        handler = type("Handler", (FakeGitHub,), {"routes": {}, "seen": []})
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        base = "http://127.0.0.1:" + str(server.server_address[1])
+        handler.routes = github_routes(base)
+        empty = self.tmp / "empty-path"
+        empty.mkdir()
+        out = self.tmp / "receipts.json"
+
+        result = self.run_with({"PATH": str(empty), "GITHUB_API_URL": base, "GH_TOKEN": "test-token"},
+                               "fetch", "--repo", REPO, "--run-id", str(FETCH_RUN), "--out", str(out))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(out.read_text())["transport"], "http")
+        self.assertEqual({token for _, token in handler.seen}, {"Bearer test-token"})
+        gh_bundle = json.loads(self.fetch_with_gh().read_text())
+        http_bundle = json.loads(out.read_text())
+        for bundle in (gh_bundle, http_bundle):
+            del bundle["transport"], bundle["fetched_at"]
+        self.assertEqual(gh_bundle, http_bundle)
+
+    def test_fetch_reports_github_errors(self) -> None:
+        routes = github_routes("https://api.github.com")
+        del routes["GET repos/" + REPO + "/rules/branches/main?per_page=100"]
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "routes.json").write_text(json.dumps(routes))
+        (bin_dir / "gh").write_text(FAKE_GH.format(python=sys.executable))
+        (bin_dir / "gh").chmod(0o755)
+
+        result = self.run_with({"PATH": str(bin_dir)}, "fetch", "--repo", REPO, "--run-id", str(FETCH_RUN),
+                               "--out", str(self.tmp / "receipts.json"))
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("HTTP 404", result.stderr)
+        self.assertFalse((self.tmp / "receipts.json").exists())
+
+    def test_receipts_schema_must_be_the_integer_version(self) -> None:
+        def boolean_schema(bundle: TestObject) -> None:
+            bundle["schema"] = True
+
+        result = self.collect(self.edit_receipts(self.fetch_with_gh(), boolean_schema))
+
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("has schema true", result.stderr)
+
+    def test_fetch_rejects_a_non_numeric_run_id(self) -> None:
+        result = run_cli(self.tmp, "fetch", "--repo", REPO, "--run-id", "abc", "--out", str(self.tmp / "r.json"))
+
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("invalid int value", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_receipts_must_match_the_selectors(self) -> None:
+        result = self.collect(self.fetch_with_gh(), head=SHA_B)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("--head names " + SHA_B, result.stderr)
+
+    def test_receipts_replace_the_dump_flags(self) -> None:
+        receipts = self.fetch_with_gh()
+
+        result = self.collect(receipts, "--jobs", str(receipts))
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("drop --jobs", result.stderr)
+
+    def test_receipts_are_validated_against_the_github_schemas(self) -> None:
+        def corrupt(bundle: TestObject) -> None:
+            first = navigate_list(bundle, "jobs", "jobs")[0]
+            assert isinstance(first, dict)
+            first["run_attempt"] = "1"
+
+        result = self.collect(self.edit_receipts(self.fetch_with_gh(), corrupt))
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("jobs.jobs[0].run_attempt: expected an integer", result.stderr)
+
+    def test_receipts_without_required_checks_are_refused(self) -> None:
+        def unprotect(bundle: TestObject) -> None:
+            bundle["rules"] = []
+
+        result = self.collect(self.edit_receipts(self.fetch_with_gh(), unprotect))
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no required checks", result.stderr)
+
+    def test_required_app_absent_from_the_rollup_stays_unobserved(self) -> None:
+        def drop_external(bundle: TestObject) -> None:
+            nodes = navigate_list(bundle, "rollup", "nodes")
+            kept: list[TestJson] = [node for node in nodes
+                                    if not (isinstance(node, dict) and node.get("name") == "getsentry / backend")]
+            rollup = as_test_object(bundle["rollup"], "rollup")
+            rollup["nodes"] = kept
+            rollup["total_count"] = len(kept)
+
+        result = self.collect(self.edit_receipts(self.fetch_with_gh(), drop_external))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        evidence = self.evidence()
+        self.assertEqual(navigate(evidence, "gates", "getsentry / backend", "required_app"),
+                         "app-id:" + str(EXTERNAL_APP_ID))
+        self.assertIn("getsentry / backend", navigate_list(evidence, "unobserved"))
+
+    def test_incomplete_rollup_is_not_complete_evidence(self) -> None:
+        def truncate(bundle: TestObject) -> None:
+            rollup = as_test_object(bundle["rollup"], "rollup")
+            rollup["complete"] = False
+
+        result = self.collect(self.edit_receipts(self.fetch_with_gh(), truncate))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        collections = navigate_list(self.evidence(), "collections")
+        rollup = [item for item in collections if navigate(item, "endpoint") == "status_check_rollup"]
+        self.assertEqual([navigate(item, "complete") for item in rollup], [False])
+        self.assertFalse(navigate(self.evidence(), "readiness", "results_known"))
 
 
 class CIGateTest(unittest.TestCase):

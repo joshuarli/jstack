@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Campaign record and CI evidence helper for optimize-ci campaigns.
 
-Owns one JSON record file and nothing else. Reads provider data dumps,
-writes only the record file and the evidence or comparison files it is
-asked to produce.
+Owns one JSON record file and nothing else. Reads GitHub through read-only
+API calls or provider data dumps, writes only the record file and the
+receipts, evidence, or comparison files it is asked to produce.
 """
 
 from __future__ import annotations
@@ -22,8 +22,12 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
-from typing import NotRequired, TypedDict
+from typing import NotRequired, TypedDict, cast
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ghapi
 
 
 type JsonValue = dict[str, JsonValue] | list[JsonValue] | str | int | float | bool | None
@@ -145,6 +149,12 @@ class ExperimentRecord(TypedDict):
     contract_digest: NotRequired[str | None]
     owner: NotRequired[str | None]
     stack: NotRequired[JsonObject]
+    gate_policy: NotRequired[list[GatePolicyEntry]]
+
+
+class GatePolicyEntry(TypedDict):
+    context: str
+    app: str | None
 
 
 class SourceContribution(TypedDict):
@@ -196,7 +206,7 @@ INELIGIBLE = ("rejected-stale", "invalid")
 CLOSED = FINAL + INELIGIBLE
 RECORDABLE = ("proposed", "measured", "confirming")
 SCREENABLE = ("proposed", "measured")
-RUN_STATES = ("pending", "complete", "failed")
+RUN_STATES = ("pending", "complete", "failed", "ineligible")
 PHASES = ("screening", "confirmation")
 LINEAGE_STATES = ("verified", "unverified", "rejected")
 
@@ -554,6 +564,15 @@ def check_experiment(name: str, value: JsonValue) -> ExperimentRecord:
     stack = owner.get("stack")
     if stack is not None:
         experiment["stack"] = as_object(stack, "experiment.stack")
+    policy = owner.get("gate_policy")
+    if policy is not None:
+        entries: list[GatePolicyEntry] = []
+        for item in as_list(policy, "experiment.gate_policy"):
+            gate = as_object(item, "experiment.gate_policy entry")
+            app = gate.get("app")
+            entries.append({"context": as_str(gate.get("context"), "experiment.gate_policy.context"),
+                            "app": None if app is None else as_str(app, "experiment.gate_policy.app")})
+        experiment["gate_policy"] = entries
     return experiment
 
 
@@ -699,7 +718,33 @@ def binding_problems(entry: ExperimentRecord, attempt: AttemptRecord, side: str,
     elif evidence["contract_digest"] != contract:
         problems.append(label + " contract " + str(evidence["contract_digest"])
                         + " does not match experiment contract " + contract)
+    pinned = entry.get("gate_policy")
+    if pinned is not None and gate_policy(evidence) != pinned:
+        problems.append(label + " requires gates " + describe_gate_policy(gate_policy(evidence))
+                        + " but the experiment contract requires " + describe_gate_policy(pinned)
+                        + "; a different finish line needs a new experiment and contract")
     return problems
+
+
+def gate_policy(evidence: EvidenceRecord) -> list[GatePolicyEntry]:
+    entries: list[GatePolicyEntry] = [{"context": gate["context"], "app": gate["required_app"]}
+                                      for gate in evidence["gates"].values()]
+    return sorted(entries, key=lambda item: (item["context"], item["app"] or ""))
+
+
+def describe_gate_policy(policy: list[GatePolicyEntry]) -> str:
+    return "[" + ", ".join(item["context"] + " (" + (item["app"] or "any app") + ")" for item in policy) + "]"
+
+
+def freshness_problems(attempt: AttemptRecord, phase: str, evidence: EvidenceRecord, label: str) -> list[str]:
+    confirmation = attempt.get("confirmation")
+    if phase != "confirmation" or confirmation is None:
+        return []
+    created = evidence["provider"]["created_at"]
+    if parse_time(created) <= parse_time(confirmation["registered_at"]):
+        return [label + " executed at " + created + ", before confirmation was registered at "
+                + confirmation["registered_at"] + "; confirmation counts only executions dispatched after registration"]
+    return []
 
 
 def run_state(evidence: EvidenceRecord) -> str:
@@ -1068,30 +1113,29 @@ def command_record_run(options: argparse.Namespace) -> int:
         if evidence_digest(existing["evidence"]) == evidence_digest(stored_evidence):
             print(options.run_id + " unchanged (" + existing["state"] + ", " + existing["phase"] + ")")
             return 0
-        settled = existing["state"] == "failed" or (
+        settled = existing["state"] in ("failed", "ineligible") or (
             existing["state"] == "complete"
             and not sample_problems(options.run_id, check_evidence(existing["evidence"], options.run_id)))
         if settled:
             return print_invalid(["run " + options.run_id + " is " + existing["state"]
                                   + "; its evidence is fixed once settled"])
+        stale = freshness_problems(attempt, existing["phase"], evidence, options.run_id)
         existing["evidence"] = stored_evidence
-        existing["state"] = state
+        existing["state"] = "ineligible" if stale else state
         existing["refreshed_at"] = utc_now_us()
         if options.branch:
             existing["branch"] = options.branch
         if options.conclusion:
             existing["conclusion"] = options.conclusion
         save_record(path, record)
+        if stale:
+            return print_invalid([*stale, options.run_id + " keeps its receipt as ineligible; it cannot count"])
         print(options.run_id + " refreshed (" + state + ", " + existing["phase"] + ")")
         return 0
     phase = "confirmation" if attempt["status"] == "confirming" else "screening"
-    confirmation = attempt.get("confirmation")
-    if phase == "confirmation" and confirmation is not None:
-        executed = parse_time(evidence["provider"]["created_at"])
-        if executed <= parse_time(confirmation["registered_at"]):
-            return print_invalid([options.run_id + " executed at " + evidence["provider"]["created_at"]
-                                  + ", before confirmation was registered at " + confirmation["registered_at"]
-                                  + "; confirmation counts only executions dispatched after registration"])
+    stale = freshness_problems(attempt, phase, evidence, options.run_id)
+    if stale:
+        return print_invalid(stale)
     recorded: RunRecord = {
         "run_id": options.run_id,
         "side": options.side,
@@ -1104,6 +1148,8 @@ def command_record_run(options: argparse.Namespace) -> int:
         "recorded_at": utc_now_us(),
     }
     attempt["runs"].append(recorded)
+    if entry.get("gate_policy") is None and evidence["gates"]:
+        entry["gate_policy"] = gate_policy(evidence)
     if attempt["status"] == "proposed":
         attempt["status"] = "measured"
     entry["budget"]["spent_runs"] = entry["budget"]["spent_runs"] + 1
@@ -1143,7 +1189,8 @@ def confirmation_runs(attempt: AttemptRecord, samples_per_side: int) -> tuple[li
     chosen: list[RunRecord] = []
     short: list[str] = []
     for side in ("baseline", "candidate"):
-        runs = [run for run in attempt["runs"] if run["phase"] == "confirmation" and run["side"] == side]
+        runs = [run for run in attempt["runs"]
+                if run["phase"] == "confirmation" and run["side"] == side and run["state"] != "ineligible"]
         if len(runs) < samples_per_side:
             short.append(side + " has " + str(len(runs)) + " of " + str(samples_per_side))
         chosen.extend(runs[:samples_per_side])
@@ -1227,6 +1274,7 @@ def command_decide(options: argparse.Namespace) -> int:
         checked.append((run, proven))
         problems.extend(sample_problems(run["run_id"], proven))
         problems.extend(binding_problems(entry, attempt, run["side"], proven, run["run_id"]))
+        problems.extend(freshness_problems(attempt, run["phase"], proven, run["run_id"]))
     baselines = [(run["run_id"], proven) for run, proven in checked if run["side"] == "baseline"]
     candidates = [(run["run_id"], proven) for run, proven in checked if run["side"] == "candidate"]
     allowed = set(attempt.get("treatments") or [])
@@ -1451,10 +1499,10 @@ def read_items(path: Path, key: str) -> tuple[list[JsonObject], int | None]:
 
 
 def complete_collection(count: int, total: int | None, expected: int | None) -> bool:
-    if expected is not None and count < expected:
+    if expected is not None and count != expected:
         return False
     if total is not None:
-        return count >= total
+        return count == total
     return expected is not None
 
 
@@ -1624,12 +1672,21 @@ def job_receipt(job: JsonObject, where: str) -> JobReceipt:
     }
 
 
-def collect_jobs(paths: list[str], expected_total: int | None) -> tuple[list[JsonObject], list[JobReceipt], list[CollectionState]]:
+class JobPage(TypedDict):
+    label: str
+    rows: list[JsonObject]
+    total: int | None
+    attempt_listing: bool
+
+
+def collect_jobs(job_pages: list[JobPage],
+                 expected_total: int | None) -> tuple[list[JsonObject], list[JobReceipt], list[CollectionState]]:
     rows: list[JsonObject] = []
     receipts: list[JobReceipt] = []
-    pages: dict[tuple[str, str], list[tuple[int, int | None]]] = {}
-    for raw in paths:
-        items, total = read_items(Path(raw), "jobs")
+    pages: dict[tuple[str, str, int | None], list[tuple[int, int | None]]] = {}
+    listing_kinds: dict[tuple[str, str], set[bool]] = {}
+    for page in job_pages:
+        raw, items = page["label"], page["rows"]
         if not items:
             raise CampaignError("jobs page " + raw + " is empty; an empty page cannot be attributed to a provider run")
         page_receipts = [job_receipt(item, "jobs page " + raw + " row " + str(position))
@@ -1639,24 +1696,40 @@ def collect_jobs(paths: list[str], expected_total: int | None) -> tuple[list[Jso
             raise CampaignError("jobs page " + raw + " spans provider runs "
                                 + ", ".join(repo + "#" + run for repo, run in sorted(runs))
                                 + "; a page belongs to one run's collection")
-        pages.setdefault(runs.pop(), []).append((len(items), total))
+        repo, run_id = runs.pop()
+        attempt: int | None = None
+        if page["attempt_listing"]:
+            attempts = {receipt["run_attempt"] for receipt in page_receipts}
+            if len(attempts) > 1:
+                raise CampaignError("attempt jobs page " + raw + " spans attempts "
+                                    + ", ".join(str(item) for item in sorted(attempts))
+                                    + "; an attempt listing holds one attempt")
+            attempt = attempts.pop()
+        listing_kinds.setdefault((repo, run_id), set()).add(page["attempt_listing"])
+        pages.setdefault((repo, run_id, attempt), []).append((len(items), page["total"]))
         rows.extend(items)
         receipts.extend(page_receipts)
+    for (repo, run_id), kinds in sorted(listing_kinds.items()):
+        if len(kinds) > 1:
+            raise CampaignError("run " + run_id + " mixes an all-attempt jobs listing (--jobs) with attempt listings "
+                                "(--attempt-jobs); their totals count different collections")
     reject_duplicates("jobs", rows)
     if expected_total is not None and len(pages) != 1:
-        raise CampaignError("--total-jobs describes one run's collection, but the jobs span "
-                            + str(len(pages)) + " runs")
+        raise CampaignError("--total-jobs describes one collection, but the jobs span "
+                            + str(len(pages)) + " collections")
     collections: list[CollectionState] = []
-    for (repo, run_id), run_pages in sorted(pages.items()):
+    for (repo, run_id, attempt), run_pages in sorted(pages.items(), key=lambda item: (item[0][0], item[0][1],
+                                                                                       item[0][2] or 0)):
+        scope = repo + "/actions/runs/" + run_id + ("" if attempt is None else "/attempts/" + str(attempt))
         totals = {total for _, total in run_pages if total is not None}
         if len(totals) > 1:
-            raise CampaignError("jobs pages of run " + run_id + " disagree on total_count: "
+            raise CampaignError("jobs pages of " + scope + " disagree on total_count: "
                                 + ", ".join(str(total) for total in sorted(totals)))
         total = totals.pop() if totals else None
         count = sum(size for size, _ in run_pages)
         collections.append({
-            "endpoint": "jobs",
-            "scope": repo + "/actions/runs/" + run_id,
+            "endpoint": "jobs" if attempt is None else "attempt_jobs",
+            "scope": scope,
             "total": total,
             "rows": count,
             "complete": complete_collection(count, total, expected_total),
@@ -1693,6 +1766,215 @@ def designate_run(receipts: list[JobReceipt], repo: str, run_id: str, run_attemp
         "created_at": min(created, key=parse_time),
         "job_ids": sorted(receipt["id"] for receipt in attempt_jobs),
     }
+
+
+GITHUB_ACTIONS_SLUG = "github-actions"
+RECEIPTS_SCHEMA = 1
+
+
+@dataclass(frozen=True)
+class ProviderInputs:
+    jobs: list[JsonObject]
+    receipts: list[JobReceipt]
+    collections: list[CollectionState]
+    checks: list[JsonObject]
+    statuses: list[JsonObject]
+    required: list[tuple[str, str | None]]
+    trigger: str | None
+    latest_attempt: int | None
+
+
+def dump_inputs(options: argparse.Namespace) -> ProviderInputs:
+    if not options.jobs and not options.attempt_jobs:
+        raise CampaignError("collect requires --receipts, or --jobs or --attempt-jobs dumps for the designated run")
+    for flag in ("checks", "statuses", "required"):
+        if getattr(options, flag) is None:
+            raise CampaignError("collect from dumps requires --" + flag)
+    job_pages: list[JobPage] = []
+    for raw, attempt_listing in [(raw, False) for raw in options.jobs or []] + [
+            (raw, True) for raw in options.attempt_jobs or []]:
+        items, total = read_items(Path(raw), "jobs")
+        job_pages.append({"label": raw, "rows": items, "total": total, "attempt_listing": attempt_listing})
+    jobs, receipts, collections = collect_jobs(job_pages, options.total_jobs)
+    checks, check_total = read_items(Path(options.checks), "check_runs")
+    reject_duplicates("check_runs", checks)
+    collections.append({"endpoint": "check_runs", "scope": options.head, "total": check_total,
+                        "rows": len(checks),
+                        "complete": complete_collection(len(checks), check_total, options.total_checks)})
+    statuses, status_total = read_items(Path(options.statuses), "statuses")
+    reject_duplicates("statuses", statuses)
+    collections.append({"endpoint": "statuses", "scope": options.head, "total": status_total,
+                        "rows": len(statuses),
+                        "complete": complete_statuses(len(statuses), status_total, options.total_statuses)})
+    required_raw = load_json(Path(options.required))
+    if not isinstance(required_raw, list):
+        raise CampaignError("required file must be a list of {context, app}")
+    required: list[tuple[str, str | None]] = []
+    for raw_entry in required_raw:
+        required_item = as_object(raw_entry, "required entry")
+        context_value = required_item.get("context")
+        if not isinstance(context_value, str) or context_value == "":
+            raise CampaignError("required entries must be objects with a context")
+        app_value = required_item.get("app")
+        required.append((context_value, app_value if isinstance(app_value, str) else None))
+    return ProviderInputs(jobs, receipts, collections, checks, statuses, required, None, None)
+
+
+class ReceiptsBundle(TypedDict):
+    schema: int
+    repo: str
+    run_id: str
+    head_sha: str
+    branch: str
+    transport: str
+    fetched_at: str
+    run: ghapi.WorkflowRun
+    jobs: ghapi.WorkflowJobs
+    rollup: ghapi.StatusCheckRollup
+    rules: list[ghapi.BranchRule]
+    protection: ghapi.Branch
+
+
+def lowered(value: str | None) -> str | None:
+    return value.lower() if value is not None else None
+
+
+def rollup_check_row(node: ghapi.RollupCheckRun, head: str) -> JsonObject:
+    suite = node["checkSuite"]
+    app = suite["app"] if suite is not None else None
+    run = suite["workflowRun"] if suite is not None else None
+    return {
+        "id": node["databaseId"],
+        "name": node["name"],
+        "status": node["status"].lower(),
+        "conclusion": lowered(node["conclusion"]),
+        "started_at": node["startedAt"],
+        "completed_at": node["completedAt"],
+        "head_sha": head,
+        "app": {"slug": app["slug"], "id": app["databaseId"]} if app is not None else None,
+        "check_suite": {"id": suite["databaseId"]} if suite is not None else None,
+        "workflow_run_id": run["databaseId"] if run is not None else None,
+        "details_url": node["detailsUrl"],
+    }
+
+
+def rollup_status_row(node: ghapi.RollupStatusContext) -> JsonObject:
+    creator = node["creator"]
+    login = None
+    if creator is not None:
+        login = creator["login"] + "[bot]" if creator["__typename"] == "Bot" else creator["login"]
+    return {
+        "context": node["context"],
+        "state": node["state"].lower(),
+        "created_at": node["createdAt"],
+        "updated_at": node["updatedAt"],
+        "target_url": node["targetUrl"],
+        "creator": {"login": login} if login is not None else None,
+    }
+
+
+def required_app(app_id: int | None, slugs: dict[int, str]) -> str | None:
+    if app_id is None:
+        return None
+    if app_id == ghapi.GITHUB_ACTIONS_APP_ID:
+        return GITHUB_ACTIONS_SLUG
+    return slugs.get(app_id, "app-id:" + str(app_id))
+
+
+def check_receipts(value: JsonValue, path: str) -> ReceiptsBundle:
+    bundle = as_object(value, "receipts " + path)
+    schema = bundle.get("schema")
+    if type(schema) is not int or schema != RECEIPTS_SCHEMA:
+        raise CampaignError("receipts " + path + " has schema " + json.dumps(schema)
+                            + "; this tool reads schema " + str(RECEIPTS_SCHEMA))
+    for key in ("repo", "run_id", "head_sha", "branch", "transport", "fetched_at"):
+        as_str(bundle.get(key), "receipts." + key)
+    try:
+        ghapi.parse(bundle.get("run"), ghapi.WorkflowRun, "receipts run")
+        ghapi.parse(bundle.get("jobs"), ghapi.WorkflowJobs, "receipts jobs")
+        ghapi.parse(bundle.get("rollup"), ghapi.StatusCheckRollup, "receipts rollup")
+        ghapi.parse_list(bundle.get("rules"), ghapi.BranchRule, "receipts rules")
+        ghapi.parse(bundle.get("protection"), ghapi.Branch, "receipts protection")
+    except ghapi.GitHubError as error:
+        raise CampaignError(path + ": " + str(error)) from error
+    return cast(ReceiptsBundle, bundle)
+
+
+def receipt_inputs(options: argparse.Namespace) -> ProviderInputs:
+    dump_flags = [flag for flag in ("jobs", "attempt_jobs", "checks", "statuses", "required", "total_jobs",
+                                    "total_checks", "total_statuses") if getattr(options, flag) is not None]
+    if dump_flags:
+        raise CampaignError("--receipts already holds the provider data; drop "
+                            + ", ".join("--" + flag.replace("_", "-") for flag in dump_flags))
+    bundle = check_receipts(load_json(Path(options.receipts)), options.receipts)
+    run = bundle["run"]
+    if bundle["repo"] != options.repo or bundle["run_id"] != str(options.run_id) or str(run["id"]) != str(options.run_id):
+        raise CampaignError("receipts describe " + bundle["repo"] + " run " + bundle["run_id"]
+                            + ", not --repo " + options.repo + " --run-id " + str(options.run_id))
+    if run["head_sha"] != options.head or bundle["head_sha"] != options.head:
+        raise CampaignError("receipts ran " + run["head_sha"] + " but --head names " + options.head)
+    try:
+        required_checks = ghapi.required_checks(bundle["rules"], bundle["protection"])
+    except ghapi.GitHubError as error:
+        raise CampaignError(options.receipts + ": " + str(error)) from error
+    jobs_page = bundle["jobs"]
+    job_rows = [as_object(check_json_value(job, "receipts job"), "receipts job") for job in jobs_page["jobs"]]
+    jobs, receipts, collections = collect_jobs(
+        [{"label": options.receipts + " jobs", "rows": job_rows, "total": jobs_page["total_count"],
+          "attempt_listing": False}], None)
+    rollup = bundle["rollup"]
+    checks: list[JsonObject] = []
+    statuses: list[JsonObject] = []
+    slugs: dict[int, str] = {}
+    for node in rollup["nodes"]:
+        if node["__typename"] == "CheckRun":
+            suite = node["checkSuite"]
+            app = suite["app"] if suite is not None else None
+            if app is not None and app["databaseId"] is not None:
+                slugs[app["databaseId"]] = app["slug"]
+            checks.append(rollup_check_row(node, options.head))
+        else:
+            statuses.append(rollup_status_row(node))
+    reject_duplicates("check_runs", checks)
+    collections.append({"endpoint": "status_check_rollup", "scope": options.head, "total": rollup["total_count"],
+                        "rows": len(rollup["nodes"]),
+                        "complete": rollup["complete"] and len(rollup["nodes"]) == rollup["total_count"]})
+    required = [(check["context"], required_app(check["app_id"], slugs)) for check in required_checks]
+    trigger = run["run_started_at"] if run["run_started_at"] is not None else run["created_at"]
+    return ProviderInputs(jobs, receipts, collections, checks, statuses, required, trigger, run["run_attempt"])
+
+
+def command_fetch(options: argparse.Namespace) -> int:
+    try:
+        client = ghapi.default_client()
+        run = ghapi.workflow_run(client, options.repo, options.run_id)
+        jobs = ghapi.workflow_jobs(client, options.repo, run["id"])
+        rollup = ghapi.status_check_rollup(client, options.repo, run["head_sha"])
+        branch = options.branch
+        if branch is None:
+            branch = ghapi.repository(client, options.repo)["default_branch"]
+        rules = ghapi.branch_rules(client, options.repo, branch)
+        protection = ghapi.branch(client, options.repo, branch)
+    except ghapi.GitHubError as error:
+        print("ci-campaign: fetch failed, nothing written: " + str(error), file=sys.stderr)
+        return 1
+    bundle: ReceiptsBundle = {
+        "schema": RECEIPTS_SCHEMA,
+        "repo": options.repo,
+        "run_id": str(run["id"]),
+        "head_sha": run["head_sha"],
+        "branch": branch,
+        "transport": client.transport.name,
+        "fetched_at": utc_now(),
+        "run": run,
+        "jobs": jobs,
+        "rollup": rollup,
+        "rules": rules,
+        "protection": protection,
+    }
+    write_json(Path(options.out), bundle)
+    print(options.out)
+    return 0
 
 
 def gate_observation(
@@ -2068,19 +2350,60 @@ def json_digest(value: JsonValue) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def expected_alternatives(spec: JsonObject) -> list[list[str]]:
-    groups: list[list[str]] = []
+class ExpectedJob(TypedDict):
+    match: str
+    instances: int
+
+
+GLOB_CHARS = ("*", "?", "[")
+
+
+def expected_job(item: JsonValue, where: str) -> ExpectedJob:
+    if isinstance(item, str):
+        if any(char in item for char in GLOB_CHARS):
+            raise CampaignError(where + " " + json.dumps(item) + " is a job family; write {\"match\": "
+                                + json.dumps(item) + ", \"instances\": N} so every expected instance is counted")
+        return {"match": item, "instances": 1}
+    family = as_object(item, where)
+    unknown = sorted(set(family) - {"match", "instances"})
+    if unknown:
+        raise CampaignError(where + " has unknown keys: " + ", ".join(unknown))
+    instances = as_int(family.get("instances"), where + ".instances")
+    if instances < 1:
+        raise CampaignError(where + ".instances must be at least 1")
+    return {"match": as_str(family.get("match"), where + ".match"), "instances": instances}
+
+
+def expected_alternatives(spec: JsonObject) -> list[list[ExpectedJob]]:
+    groups: list[list[ExpectedJob]] = []
     for position, item in enumerate(as_list(spec.get("jobs"), "--expected-work.jobs")):
-        if isinstance(item, str):
-            groups.append([item])
+        where = "--expected-work.jobs entry " + str(position)
+        if isinstance(item, list):
+            if not item:
+                raise CampaignError(where + " names no job")
+            groups.append([expected_job(choice, where + " alternative " + str(index))
+                           for index, choice in enumerate(item)])
         else:
-            names = as_str_list(item, "--expected-work.jobs entry " + str(position))
-            if not names:
-                raise CampaignError("--expected-work.jobs entry " + str(position) + " names no job")
-            groups.append(names)
+            groups.append([expected_job(item, where)])
     if not groups:
         raise CampaignError("--expected-work must name at least one expected job")
     return groups
+
+
+def coverage_gap(expected: ExpectedJob, designated: list[JobReceipt]) -> str | None:
+    matching = sorted((receipt for receipt in designated if fnmatch.fnmatchcase(receipt["name"], expected["match"])),
+                      key=lambda receipt: receipt["name"])
+    unsuccessful = [receipt["name"] + " " + str(receipt["conclusion"] or receipt["status"] or "unknown")
+                    for receipt in matching if receipt["conclusion"] != "success"]
+    if len(matching) == expected["instances"] and not unsuccessful:
+        return None
+    gap = expected["match"] + ": " + str(len(matching) - len(unsuccessful)) + " of " + str(expected["instances"]) + \
+        " expected instances succeeded"
+    if len(matching) != expected["instances"]:
+        gap += " (" + str(len(matching)) + " matching jobs)"
+    if unsuccessful:
+        gap += " (" + ", ".join(unsuccessful) + ")"
+    return gap
 
 
 def assess_work(options: argparse.Namespace, designated: list[JobReceipt], unobserved: list[str]) -> WorkState:
@@ -2088,10 +2411,11 @@ def assess_work(options: argparse.Namespace, designated: list[JobReceipt], unobs
                        "tests": None, "correctness": None}
     if options.expected_work:
         spec = as_object(load_json(Path(options.expected_work)), "--expected-work")
-        groups = expected_alternatives(spec)
-        ran = [receipt["name"] for receipt in designated if receipt["conclusion"] == "success"]
-        missing = [" | ".join(group) for group in groups
-                   if not any(fnmatch.fnmatchcase(name, pattern) for name in ran for pattern in group)]
+        missing: list[str] = []
+        for group in expected_alternatives(spec):
+            gaps = [coverage_gap(choice, designated) for choice in group]
+            if all(gap is not None for gap in gaps):
+                missing.append(" | ".join(gap for gap in gaps if gap is not None))
         work["expected"] = spec
         work["expected_digest"] = json_digest(spec)
         work["missing"] = missing
@@ -2115,36 +2439,23 @@ def assess_work(options: argparse.Namespace, designated: list[JobReceipt], unobs
 def command_collect(options: argparse.Namespace) -> int:
     if not options.repo or not options.run_id or not options.head:
         raise CampaignError("collect requires --repo, --run-id, and --head provider selectors")
-    if not options.jobs:
-        raise CampaignError("collect requires --jobs receipts for the designated run")
-    jobs, receipts, collections = collect_jobs(options.jobs, options.total_jobs)
-    checks, check_total = read_items(Path(options.checks), "check_runs")
-    reject_duplicates("check_runs", checks)
-    collections.append({"endpoint": "check_runs", "scope": options.head, "total": check_total,
-                        "rows": len(checks),
-                        "complete": complete_collection(len(checks), check_total, options.total_checks)})
-    statuses, status_total = read_items(Path(options.statuses), "statuses")
-    reject_duplicates("statuses", statuses)
-    collections.append({"endpoint": "statuses", "scope": options.head, "total": status_total,
-                        "rows": len(statuses),
-                        "complete": complete_statuses(len(statuses), status_total, options.total_statuses)})
+    inputs = receipt_inputs(options) if options.receipts is not None else dump_inputs(options)
+    jobs, receipts, collections = inputs.jobs, inputs.receipts, inputs.collections
+    checks, statuses, required_entries = inputs.checks, inputs.statuses, inputs.required
+    if not required_entries:
+        raise CampaignError("no required checks define this run's gates; a run with no gates cannot be complete")
     reject_mixed_runs(options.head, jobs, checks)
     provider = designate_run(receipts, options.repo, str(options.run_id), options.run_attempt, options.head)
-    trigger = parse_time(options.trigger)
+    if inputs.latest_attempt is not None and provider["run_attempt"] != inputs.latest_attempt:
+        raise CampaignError("the run receipt names attempt " + str(inputs.latest_attempt) + " but the jobs reach attempt "
+                            + str(provider["run_attempt"]) + "; refetch the run")
+    trigger_text = options.trigger if options.trigger is not None else inputs.trigger
+    if trigger_text is None:
+        raise CampaignError("collect from dumps requires --trigger")
+    trigger = parse_time(trigger_text)
     if trigger > parse_time(provider["created_at"]):
-        raise CampaignError("--trigger " + options.trigger + " is after run " + provider["run_id"]
+        raise CampaignError("trigger " + trigger_text + " is after run " + provider["run_id"]
                             + " created its first job at " + provider["created_at"])
-    required_raw = load_json(Path(options.required))
-    if not isinstance(required_raw, list):
-        raise CampaignError("required file must be a list of {context, app}")
-    required_entries: list[tuple[str, str | None]] = []
-    for raw_entry in required_raw:
-        required_item = as_object(raw_entry, "required entry")
-        context_value = required_item.get("context")
-        if not isinstance(context_value, str) or context_value == "":
-            raise CampaignError("required entries must be objects with a context")
-        app_value = required_item.get("app")
-        required_entries.append((context_value, app_value if isinstance(app_value, str) else None))
     job_ids = {receipt["id"] for receipt in receipts}
     receipts_by_name: dict[str, list[JobReceipt]] = {}
     for receipt in receipts:
@@ -2162,7 +2473,7 @@ def command_collect(options: argparse.Namespace) -> int:
     for context, app in required_entries:
         key = context if contexts.count(context) == 1 else context + " [" + str(app) + "]"
         observations: list[Observation] = []
-        if app is None or app == "github-actions":
+        if app is None or app == GITHUB_ACTIONS_SLUG:
             for receipt in receipts_by_name.get(context, []):
                 observations.append(
                     gate_observation(
@@ -2196,7 +2507,8 @@ def command_collect(options: argparse.Namespace) -> int:
             if app == "github-actions" and creator_name != "github-actions[bot]":
                 continue
             state = str(status.get("state"))
-            conclusion = {"success": "success", "failure": "failure", "pending": None}.get(state, state)
+            conclusion = {"success": "success", "failure": "failure", "error": "failure",
+                          "pending": None, "expected": None}.get(state, state)
             finished = conclusion in TERMINAL
             status_completed = status.get("updated_at") if finished else None
             observations.append(
@@ -2284,7 +2596,7 @@ def command_collect(options: argparse.Namespace) -> int:
         "schema": EVIDENCE_SCHEMA,
         "scenario": options.scenario,
         "contract_digest": options.contract_digest,
-        "trigger": options.trigger,
+        "trigger": trigger_text,
         "head": options.head,
         "base": options.base,
         "merge_revision": options.merge_revision,
@@ -2337,6 +2649,8 @@ def sample_problems(label: str, evidence: EvidenceRecord) -> list[str]:
         if not collection["complete"]:
             problems.append(label + " " + collection["endpoint"] + " collection for "
                             + collection["scope"] + " is incomplete")
+    if not evidence["gates"]:
+        problems.append(label + " has no required gates; a run with no gates cannot be complete")
     for gate in evidence["unobserved"]:
         problems.append(label + " gate " + gate + " has no governing terminal observation")
     for gate in evidence["failed"]:
@@ -2358,7 +2672,7 @@ def sample_problems(label: str, evidence: EvidenceRecord) -> list[str]:
     return problems
 
 
-SHARED_FIELDS = ("scenario", "contract_digest", "runner_class", "provider.repo", "work.expected_digest")
+SHARED_FIELDS = ("scenario", "contract_digest", "runner_class", "provider.repo", "work.expected_digest", "gate_policy")
 
 
 def shared_value(evidence: EvidenceRecord, field: str) -> JsonValue:
@@ -2372,6 +2686,8 @@ def shared_value(evidence: EvidenceRecord, field: str) -> JsonValue:
         return evidence["provider"]["repo"]
     if field == "work.expected_digest":
         return evidence["work"]["expected_digest"]
+    if field == "gate_policy":
+        return [{"context": item["context"], "app": item["app"]} for item in gate_policy(evidence)]
     raise CampaignError("unknown shared field: " + field)
 
 
@@ -2739,12 +3055,32 @@ def build_parser() -> argparse.ArgumentParser:
     confirm.add_argument("--samples", type=int, default=3, help="confirmation runs per side the decision uses (default 3)")
     confirm.set_defaults(function=command_register_confirmation)
 
-    collect = sub.add_parser("collect", help="normalize provider dumps into evidence")
-    collect.add_argument("--jobs", action="append", default=None)
-    collect.add_argument("--checks", required=True)
-    collect.add_argument("--statuses", required=True)
-    collect.add_argument("--required", required=True)
-    collect.add_argument("--trigger", required=True)
+    fetch = sub.add_parser(
+        "fetch", help="read one workflow run's GitHub receipts into a bundle for collect",
+        epilog="example: ci-campaign fetch --repo getsentry/sentry --run-id 46781258758 --out receipts.json\n"
+               "Uses gh api when gh is on PATH, else GH_TOKEN or GITHUB_TOKEN against GITHUB_API_URL. "
+               "Read-only; writes only --out, and only after every request succeeds. "
+               "Exit 0 written, 1 GitHub failure, 2 usage error; Ctrl-C writes nothing.",
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    fetch.add_argument("--repo", required=True, help="owner/name")
+    fetch.add_argument("--run-id", required=True, type=int, help="workflow run ID")
+    fetch.add_argument("--branch", default=None,
+                       help="branch whose required checks define the gates (default: the repository's default branch)")
+    fetch.add_argument("--out", required=True, help="receipts bundle to write")
+    fetch.set_defaults(function=command_fetch)
+
+    collect = sub.add_parser("collect", help="normalize fetched receipts or provider dumps into evidence")
+    collect.add_argument("--receipts", default=None, help="bundle written by fetch; replaces the dump flags")
+    collect.add_argument("--jobs", action="append", default=None,
+                         help="page of an all-attempt jobs listing (filter=all); its total_count covers every attempt")
+    collect.add_argument("--attempt-jobs", action="append", default=None,
+                         help="page of one attempt's jobs listing (runs/N/attempts/M/jobs); its total covers that attempt")
+    collect.add_argument("--checks", default=None, help="check-runs dump for the head (required without --receipts)")
+    collect.add_argument("--statuses", default=None, help="commit statuses dump (required without --receipts)")
+    collect.add_argument("--required", default=None,
+                         help="JSON list of {context, app} required gates (required without --receipts)")
+    collect.add_argument("--trigger", default=None,
+                         help="ISO time the measured change was pushed (default with --receipts: run start)")
     collect.add_argument("--scenario", required=True)
     collect.add_argument("--repo", required=True)
     collect.add_argument("--run-id", required=True)
@@ -2765,7 +3101,9 @@ def build_parser() -> argparse.ArgumentParser:
     collect.add_argument("--shards", default=None)
     collect.add_argument("--components", default=None)
     collect.add_argument("--metrics", default=None)
-    collect.add_argument("--expected-work", default=None, help="JSON {\"jobs\": [glob or [alternatives]]} that must succeed")
+    collect.add_argument("--expected-work", default=None,
+                         help="JSON {\"jobs\": [name, {\"match\": glob, \"instances\": N}, or [alternatives]]}; "
+                              "every expected instance must succeed")
     collect.add_argument("--executed-tests", default=None, help="JSON list of executed test IDs")
     collect.add_argument("--correctness", default=None, help="JSON {\"oracle\": NAME, \"passed\": BOOL}")
     collect.set_defaults(function=command_collect)
@@ -2818,7 +3156,7 @@ def main() -> int:
         print("ci-campaign: " + str(error), file=sys.stderr)
         return 1
     except KeyboardInterrupt:
-        print("ci-campaign: interrupted; the record keeps its last saved state", file=sys.stderr)
+        print("ci-campaign: interrupted; files keep their last completed write", file=sys.stderr)
         signal.signal(signal.SIGINT, signal.SIG_DFL)
         os.kill(os.getpid(), signal.SIGINT)
         return 130

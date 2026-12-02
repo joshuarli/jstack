@@ -1,8 +1,43 @@
 # CI evidence collection
 
-`scripts/ci-campaign collect` turns raw provider dumps into one normalized
-evidence file per run, and `compare` judges two evidence files comparable
-or not before any timing delta is trusted.
+`scripts/ci-campaign fetch` reads one GitHub workflow run's receipts,
+`collect` turns them into one normalized evidence file per run, and
+`compare` judges two evidence files comparable or not before any timing
+delta is trusted.
+
+## Fetching receipts
+
+```sh
+scripts/ci-campaign fetch --repo OWNER/REPO --run-id RUN --out receipts.json
+scripts/ci-campaign collect --receipts receipts.json --repo OWNER/REPO \
+  --run-id RUN --head SHA --scenario NAME --out evidence.json
+```
+
+`fetch` makes read-only API calls through `gh api` when `gh` is on `PATH`,
+and otherwise through Python's HTTP client with `GH_TOKEN` or
+`GITHUB_TOKEN` against `GITHUB_API_URL` (default `https://api.github.com`).
+The bundle keeps GitHub's raw responses and records which transport read
+them:
+
+- The workflow run, and every job of every attempt (`filter=all`), paged
+  until the count matches `total_count`.
+- The head commit's status check rollup, paged by cursor: check runs from
+  every App, plus legacy statuses.
+- The required checks of `--branch`, by default the repository's default
+  branch rather than the PR base, because a stacked PR's base often has no
+  rules. Rulesets and classic branch protection are both read. Both
+  endpoints work with read access.
+
+Any API error fails the fetch and writes nothing. `collect --receipts`
+validates every response against the same schemas `fetch` used, so an
+edited bundle is refused with the field it broke. It does not accept the
+dump flags. `--trigger` defaults to the run's start time. A required
+check whose App never reported on the head stays unobserved under the
+label `app-id:N`. A run whose branch requires no checks is refused,
+because a run with no gates cannot be complete.
+
+The dump flags (`--jobs`, `--checks`, `--statuses`, `--required`) remain
+for offline fixtures and other providers.
 
 ## Inputs
 
@@ -65,11 +100,18 @@ repository/run/attempt. A genuine rerun is a new attempt and a new
 observation. `--trigger` must not be later than the designated run's
 first job.
 
-Completeness is judged per provider collection. Each jobs page must
-belong to one run; pages of one run must agree on `total_count`, and that
-total applies only to that run's rows. Check runs and statuses are one
-collection each for the head. A jobs or check-runs dump without
-`total_count` (or `--total-jobs`/`--total-checks`) is incomplete; the
+Completeness is judged per provider collection, and a collection is one
+endpoint and query. `--jobs` takes pages of the all-attempt listing
+(`runs/N/jobs?filter=all`), whose `total_count` counts every attempt of
+the run. `--attempt-jobs` takes pages of one attempt's listing
+(`runs/N/attempts/M/jobs`), whose total counts that attempt only, so each
+attempt is its own collection. Each page belongs to one run, an attempt
+page holds one attempt, and one run cannot mix the two listing kinds. The
+pages of a collection must agree on `total_count`, and the collection is
+complete only when its rows equal that total: rows from another attempt
+never fill a missing job. Check runs and statuses are one collection each
+for the head. A jobs or check-runs dump without `total_count` (or
+`--total-jobs`/`--total-checks`) is incomplete; the
 statuses endpoint returns no total, so a statuses list counts as complete
 unless `--total-statuses` says otherwise. Duplicate pages and rows from a different
 revision are rejected, not deduplicated away: a repeated page never
@@ -97,11 +139,22 @@ One `complete_run` boolean cannot carry all four; the record keeps each,
 and a comparison requires all four.
 
 `work_executed` is bound to an expected-work contract passed with
-`--expected-work`: a JSON object whose `jobs` list names job-name globs
-that must succeed in the designated attempt. A list entry may itself be a
-list of alternatives, which covers legitimately conditional or mutually
-exclusive jobs. A successful aggregate gate does not establish execution:
-if every alternative of an entry was skipped, `work_executed` is false.
+`--expected-work`: a JSON object whose `jobs` list says what must succeed
+in the designated attempt. Each entry is one of:
+
+- An exact job name, which must appear and succeed.
+- A job family, `{"match": "backend test (*)", "instances": 3}`. Exactly
+  that many jobs must match, and every one must succeed. A bare glob is
+  refused, because "a matching job succeeded" does not establish that
+  the matrix ran: one skipped, failed, or missing shard makes
+  `work_executed` false.
+- A list of alternatives built from the two forms above, which covers
+  legitimately conditional or mutually exclusive jobs. The entry holds
+  when any one alternative holds.
+
+`work.missing` names each unmet entry with its succeeded count and the
+instances that did not succeed. A successful aggregate gate does not
+establish execution.
 Without a contract it is `null` (unknown), and unknown work is not
 comparable. The contract's digest must match across all compared samples.
 
@@ -144,9 +197,13 @@ Two evidence files are comparable only when each carries complete
 required provenance (scenario, contract digest, runner class, head, and
 receipt-derived provider identity), has every collection complete, no
 unobserved or failed gates, and proven executed work; and when together
-they share the scenario, contract, runner, repository, and expected-work
-digest, are distinct provider executions, and differ only in declared
-treatments. Missing provenance is incompatible, not merely unrecorded.
+they share the scenario, contract, runner, repository, expected-work
+digest, and required-gate policy, are distinct provider executions, and
+differ only in declared treatments. The required-gate policy is the set
+of (context, App) pairs the gates were resolved against, so it sets the
+finish line that `wall_s` measures. A candidate that drops a slow required
+gate is not comparable even when both carry the same contract digest
+string. Evidence with no required gates is never complete. Missing provenance is incompatible, not merely unrecorded.
 `compare` and `decide` call the same two predicates (per-sample
 eligibility and cross-sample comparability), so the advisory command
 cannot bless what the decision command rejects.

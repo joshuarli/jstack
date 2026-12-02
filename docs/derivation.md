@@ -17,6 +17,13 @@ sh scripts/sync-from-usr /path/to/usr
 
 At the pinned revision the preview should report no additions or updates. For a re-derivation, pass `--allow-newer` and update `UPSTREAM` and the affected allowlists together. Run `sh scripts/sync-from-usr --help` for options.
 
+The [vendor list](../scripts/vendor.list) pins the standard-library modules that the CLIs import from other repositories, by repository, revision, source path, and SHA-256. The [contract checker](../scripts/check) fails when a vendored copy differs from its pin. To update one, copy the file from a clean checkout at the new revision, then record the revision and digest together:
+
+```sh
+git -C /path/to/stuff show REV:repomod/ghapi.py > scripts/ghapi.py
+shasum -a 256 scripts/ghapi.py
+```
+
 A shipped CLI must use the standard library, serve the target repositories, and either be read-only or write only its own record. Add its upstream path to the CLI allowlist, or use `-` for a local executable. Use GitHub issues for planned work. Keep RFCs in target repositories that already use them. Otherwise put the options and decision in the issue.
 
 Junior accepts either hiding marker. jstack requires both and keeps the manual-only index in [AGENTS.md](../AGENTS.md) so a person can discover those skills. The [contract checker](../scripts/check) validates the index, allowlists, and instruction budget. The tighter jstack budget leaves room under [Junior's 32 KiB limit](https://github.com/getsentry/junior/blob/main/packages/junior/src/chat/repository-instructions.ts). Run `python3.14 scripts/check` for the current counts.

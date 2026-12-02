@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import hashlib
 import shutil
 import subprocess
 import sys
@@ -69,6 +70,7 @@ class Fixture:
         self.write("scripts/sync.list", "")
         self.write("scripts/standards.list", "keep fixture\n")
         self.write("scripts/clis.list", "")
+        self.write("scripts/vendor.list", "")
         shutil.copyfile(STANDARDS, self.root / "scripts/standards")
         self.write(".agents/standards/fixture.md", STANDARD)
         self.write(".github/workflows/check.yml", WORKFLOW)
@@ -248,6 +250,17 @@ class CheckTests(unittest.TestCase):
             path.chmod(0o755)
             fixture.write("scripts/clis.list", "todo -\n")
             self.assert_fails(fixture, "clis", "todo is deliberately not shipped")
+
+    def test_vendored_file_must_match_its_pin(self) -> None:
+        with Fixture() as fixture:
+            fixture.write("scripts/lib.py", "VALUE = 1\n")
+            pinned = hashlib.sha256(b"VALUE = 1\n").hexdigest()
+            fixture.write("scripts/vendor.list", f"lib.py example/lib {'0' * 40} lib.py {pinned}\n")
+            self.assertEqual(0, fixture.check().returncode)
+            fixture.write("scripts/lib.py", "VALUE = 2\n")
+            self.assert_fails(fixture, "vendor", "differs from the pinned upstream copy")
+            fixture.path("scripts/vendor.list").unlink()
+            self.assert_fails(fixture, "vendor", "missing vendor.list")
 
     def test_unpinned_action(self) -> None:
         with Fixture() as fixture:
