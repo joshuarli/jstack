@@ -49,7 +49,11 @@ so opening one is a resource-consuming action, not bookkeeping.
 
 One branch has one writer. Never push to an experiment branch while its
 measurement is in flight: providers cancel superseded runs by branch, so
-one more fix destroys the comparison it was meant to finish.
+one more fix destroys the comparison it was meant to finish. A frozen
+branch keeps accepting evidence about its recorded revision, but its
+recorded head and base are immutable; moving them while an attempt that
+references the branch is still open is refused, and every past
+composition stays in the branch history.
 
 Separate checkout isolation from service isolation. A worktree isolates
 source edits; it does not isolate a service benchmark. Two experiments on
@@ -62,27 +66,38 @@ and record the reservation in the manifest.
 
 Each independent experiment family has its own accepted state. Every
 proposal names the immutable revision it was developed against. When the
-base has moved, the coordinator rejects the proposal, explicitly rebases
-it, or evaluates it as an independent branch. Combining accepted changes
-means applying their patches to a chosen base and measuring that
-composition. No accepted change disappears silently: a superseded proposal
-stays in the record with its reason.
+base has moved, the coordinator rejects the proposal: rebase the work and
+propose the new candidate revision, or evaluate the stale line with
+`--as-branch` as an independent family. There is no in-place rebase: a
+stale candidate stays ineligible until a genuinely rebased or composed
+candidate arrives with its own identity. `propose --repo` verifies the
+claimed base-to-candidate lineage with read-only Git inspection.
 
-`scripts/ci-campaign propose` enforces the base check; `combine` records
-the composition and marks it for remeasurement.
+Combining accepted changes means composing them into one candidate
+revision, verifying it contains each source's accepted revision, and
+measuring that composition. No accepted change disappears silently: a
+superseded or rejected proposal stays in the record with its reason.
 
 ## Screening versus confirmation
 
 Default-sized samples discover candidates. Choosing among many hypotheses
-on noisy evidence selects the luckiest result, not the best change. Give
-the winners a fresh, predetermined confirmation plan and record it before
-the confirmation runs. Screening evidence never doubles as confirmation
-evidence.
+on noisy evidence selects the luckiest result, not the best change.
+Screening selects a candidate; it never advances the accepted revision.
+Confirmation is a separate, preregistered plan: `register-confirmation`
+records the policy and timestamp first, and `decide --plan confirmation`
+only counts observations recorded after registration. Screening evidence
+never doubles as confirmation evidence, and only confirmation can move
+the accepted revision.
 
 The decision rule requires the improvement interval's lower bound to
 exceed the practical improvement threshold, not merely to exclude zero.
 `scripts/ci-campaign decide` applies this rule; see the evidence reference
 for the interval definition.
+
+Finalized decisions are immutable and idempotent: repeating a decision
+with identical evidence returns the stored result. Changed evidence or
+policy after finalization requires a new attempt; the old verdict is
+never rewritten in place.
 
 ## Independent PRs by default, stacks for genuine dependencies
 
@@ -112,6 +127,27 @@ campaign records the actual returned stack metadata, never the intent.
 - Close or supersede losing experimental PRs when appropriate.
 
 Passing CI and winning an experiment are separate milestones.
+
+## Budgets
+
+The record accounts run spending per experiment; it does not reserve CI
+capacity. `status` flags an experiment that spent past its budget instead
+of refusing further writes, so overspend stays visible. Reserving
+capacity happens outside the tool, before the coordinator dispatches: the
+record is the receipt, not the reservation.
+
+## Handoff and durable storage
+
+The campaign record lives at `artifacts/ci-campaign/<campaign>.json` in
+the coordinating workspace, which persists through attachment storage;
+verify that storage is configured before the campaign starts, since a
+disposable sandbox keeps no record. Workers return result manifests,
+branch names, and commit SHAs; the coordinator loads them explicitly and
+never assumes shared files. `status` and `context` print the handoff:
+accepted revisions, open attempts with their recorded run IDs and branch
+heads, pending combinations, and the next command. This checkout has not
+verified Junior attachment storage or the child-to-parent handoff path;
+treat that integration as untested until a live run exercises it.
 
 ## Resume
 
