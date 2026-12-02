@@ -2,6 +2,7 @@
  "total_count": 16,
  "jobs": [
   {
+   "id": 143119762659,
    "name": "detect what files changed",
    "status": "completed",
    "conclusion": "success",
@@ -57,6 +58,7 @@
    ]
   },
   {
+   "id": 143119915329,
    "name": "backend typing",
    "status": "completed",
    "conclusion": "success",
@@ -200,6 +202,7 @@
    ]
   },
   {
+   "id": 143119915346,
    "name": "api docs test",
    "status": "completed",
    "conclusion": "success",
@@ -327,6 +330,7 @@
    ]
   },
   {
+   "id": 143119915347,
    "name": "select tests",
    "status": "completed",
    "conclusion": "success",
@@ -438,6 +442,7 @@
    ]
   },
   {
+   "id": 143119915359,
    "name": "check migration",
    "status": "completed",
    "conclusion": "success",
@@ -517,6 +522,7 @@
    ]
   },
   {
+   "id": 143119915362,
    "name": "cli test",
    "status": "completed",
    "conclusion": "success",
@@ -596,6 +602,7 @@
    ]
   },
   {
+   "id": 143119915363,
    "name": "api client",
    "status": "completed",
    "conclusion": "success",
@@ -787,6 +794,7 @@
    ]
   },
   {
+   "id": 143119915442,
    "name": "monolith-dbs test",
    "status": "completed",
    "conclusion": "success",
