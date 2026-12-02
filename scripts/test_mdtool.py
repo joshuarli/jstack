@@ -10,17 +10,17 @@ CHECKS = ["links", "anchors", "refs", "consumers", "pointers", "dups", "router",
 
 
 def mdtool(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run((sys.executable, "-I", str(TOOL), *args), capture_output=True, text=True)
+    return subprocess.run((sys.executable, "-I", str(TOOL), *args), capture_output=True, text=True, check=False)
 
 
 class MdtoolCliTests(unittest.TestCase):
-    def test_commands_is_a_machine_readable_inventory(self):
+    def test_commands_is_a_machine_readable_inventory(self) -> None:
         result = mdtool("commands")
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(CHECKS, result.stdout.splitlines())
         self.assertEqual("", result.stderr)
 
-    def test_help_examples_use_supported_arguments(self):
+    def test_help_examples_use_supported_arguments(self) -> None:
         result = mdtool("--help")
         self.assertEqual(0, result.returncode, result.stderr)
         reference, examples = result.stdout.split("\nExamples:\n", 1)
@@ -35,14 +35,14 @@ class MdtoolCliTests(unittest.TestCase):
                     if argument.startswith("--"):
                         self.assertIn(argument.split("=", 1)[0], reference)
 
-    def test_subcommand_help_points_to_reference(self):
+    def test_subcommand_help_points_to_reference(self) -> None:
         for command in [*CHECKS, "commands", "selftest"]:
             with self.subTest(command=command):
                 result = mdtool(command, "-h")
                 self.assertEqual(0, result.returncode, result.stderr)
                 self.assertIn("Full reference: mdtool -h", result.stdout)
 
-    def test_bad_invocations_return_usage_status(self):
+    def test_bad_invocations_return_usage_status(self) -> None:
         for args in [("anchors",), ("links", "--ignore", "ZZZ"), ("not-a-command",)]:
             with self.subTest(args=args):
                 result = mdtool(*args)

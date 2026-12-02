@@ -14,5 +14,8 @@ jobs:
           persist-credentials: false
       - run: python3 scripts/check
       - run: python3 scripts/test_check.py
+      - run: python3 scripts/test_ci_campaign.py
       - run: python3 scripts/test_standards.py
+      - run: uvx ty@1.0.0 check scripts/
+      - run: uvx ruff@0.17.6 check scripts/
       - run: python3 scripts/mdtool selftest

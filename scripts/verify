@@ -32,4 +32,6 @@ run_fixtures() {
 }
 
 run_fixtures -m unittest discover -s scripts
+uvx ty@1.0.0 check scripts/
+uvx ruff@0.17.6 check scripts/
 run_fixtures scripts/mdtool selftest

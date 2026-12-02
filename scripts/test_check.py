@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Self
 
 ROOT = Path(__file__).resolve().parent.parent
 CHECK = ROOT / "scripts/check"
@@ -57,7 +58,7 @@ POLICY = "policy:\n  allow_implicit_invocation: false\n"
 
 
 class Fixture:
-    def __init__(self):
+    def __init__(self) -> None:
         WORK.mkdir(parents=True, exist_ok=True)
         self.tmp = tempfile.TemporaryDirectory(dir=WORK)
         self.root = Path(self.tmp.name) / "root"
@@ -73,10 +74,10 @@ class Fixture:
         self.write(".github/workflows/check.yml", WORKFLOW)
         self.write("docs/guide.md", "guide\n")
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, *_):
+    def __exit__(self, *args: object) -> None:
         self.tmp.cleanup()
 
     def path(self, name: str) -> Path:
@@ -104,6 +105,7 @@ class Fixture:
             (sys.executable, str(CHECK), "--root", str(self.root), *args),
             capture_output=True,
             text=True,
+            check=False,
         )
 
 
@@ -115,13 +117,13 @@ class CheckTests(unittest.TestCase):
         if detail is not None:
             self.assertIn(detail, result.stderr)
 
-    def test_valid_fixture_passes(self):
+    def test_valid_fixture_passes(self) -> None:
         with Fixture() as fixture:
             result = fixture.check()
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertIn("check: ok", result.stdout)
 
-    def test_public_check_uses_staged_content_without_echoing_it(self):
+    def test_public_check_uses_staged_content_without_echoing_it(self) -> None:
         with Fixture() as fixture:
             fixture.write("notes.txt", "-----BEGIN OPENSSH PRIVATE KEY-----\nsynthetic body\n")
             fixture.git("add", "--", "notes.txt")
@@ -136,7 +138,7 @@ class CheckTests(unittest.TestCase):
             fixture.git("add", "--", "notes.txt")
             self.assertEqual(0, fixture.check().returncode)
 
-    def test_public_check_rejects_staged_dotenv_and_allows_example(self):
+    def test_public_check_rejects_staged_dotenv_and_allows_example(self) -> None:
         with Fixture() as fixture:
             fixture.write("config/.env.local", "TOKEN=fake-value\n")
             fixture.write("config/.env.example", "TOKEN=\n")
@@ -146,7 +148,7 @@ class CheckTests(unittest.TestCase):
             fixture.git("add", "--", "config/.env.local")
             self.assert_fails(fixture, "public-tree", "config/.env.local")
 
-    def test_token_in_each_covered_file(self):
+    def test_token_in_each_covered_file(self) -> None:
         cases = {
             "AGENTS.md": "\nopencode\n",
             "UPSTREAM": "https://example.invalid/opencode\n" + "0" * 40 + "\n",
@@ -169,35 +171,35 @@ class CheckTests(unittest.TestCase):
                     fixture.append(name, content)
                 self.assert_fails(fixture, "tokens", "opencode")
 
-    def test_budget_agents(self):
+    def test_budget_agents(self) -> None:
         with Fixture() as fixture:
             fixture.append("AGENTS.md", "x" * 8192)
             self.assert_fails(fixture, "budget", "AGENTS.md")
 
-    def test_budget_descriptions(self):
+    def test_budget_descriptions(self) -> None:
         with Fixture() as fixture:
             fixture.skill("large", SKILL.format(name="large", description="x" * 20481))
             fixture.write("scripts/sync.list", "keep large\n")
             self.assert_fails(fixture, "budget", "listed descriptions")
 
-    def test_broken_link(self):
+    def test_broken_link(self) -> None:
         with Fixture() as fixture:
             fixture.append("AGENTS.md", "[missing](missing.md)\n")
             self.assert_fails(fixture, "links", "missing.md")
 
-    def test_reserved_skill_name(self):
+    def test_reserved_skill_name(self) -> None:
         with Fixture() as fixture:
             fixture.skill("agent-browser", SKILL.format(name="agent-browser", description="d"))
             fixture.write("scripts/sync.list", "keep agent-browser\n")
             self.assert_fails(fixture, "names", "agent-browser")
 
-    def test_hiding_markers_disagree(self):
+    def test_hiding_markers_disagree(self) -> None:
         with Fixture() as fixture:
             fixture.skill("manual", MANUAL_SKILL.format(name="manual", description="d"))
             fixture.write("scripts/sync.list", "keep manual\n")
             self.assert_fails(fixture, "hiding", "must agree")
 
-    def test_manual_index(self):
+    def test_manual_index(self) -> None:
         with Fixture() as fixture:
             fixture.skill("manual", MANUAL_SKILL.format(name="manual", description="d"))
             fixture.write(".agents/skills/manual/agents/openai.yaml", POLICY)
@@ -207,39 +209,39 @@ class CheckTests(unittest.TestCase):
             result = fixture.check()
             self.assertEqual(0, result.returncode, result.stderr)
 
-    def test_index_names_non_manual_skill(self):
+    def test_index_names_non_manual_skill(self) -> None:
         with Fixture() as fixture:
             fixture.append("AGENTS.md", "- `manual`: test skill\n")
             self.assert_fails(fixture, "index", "not manual-only")
 
-    def test_sync_list_missing_skill(self):
+    def test_sync_list_missing_skill(self) -> None:
         with Fixture() as fixture:
             fixture.write("scripts/sync.list", "keep ghost\n")
             self.assert_fails(fixture, "sync", "missing skill directory")
 
-    def test_unlisted_skill(self):
+    def test_unlisted_skill(self) -> None:
         with Fixture() as fixture:
             fixture.skill("extra", SKILL.format(name="extra", description="d"))
             self.assert_fails(fixture, "sync", "not in sync.list")
 
-    def test_unlisted_standard(self):
+    def test_unlisted_standard(self) -> None:
         with Fixture() as fixture:
             fixture.write(".agents/standards/extra.md", STANDARD.replace('"fixture"', '"extra"'))
             self.assert_fails(fixture, "standards", "not in standards.list")
 
-    def test_standards_validator_failure(self):
+    def test_standards_validator_failure(self) -> None:
         with Fixture() as fixture:
             fixture.write(".agents/standards/fixture.md", STANDARD.replace('"a.py"', '"notes.md"'))
             self.assert_fails(fixture, "standards", "should match")
 
-    def test_unlisted_executable(self):
+    def test_unlisted_executable(self) -> None:
         with Fixture() as fixture:
             path = fixture.path("scripts/rogue")
             path.write_text("#!/bin/sh\n")
             path.chmod(0o755)
             self.assert_fails(fixture, "clis", "executable is not in clis.list")
 
-    def test_todo_is_rejected(self):
+    def test_todo_is_rejected(self) -> None:
         with Fixture() as fixture:
             path = fixture.path("scripts/todo")
             path.write_text("#!/bin/sh\n")
@@ -247,17 +249,17 @@ class CheckTests(unittest.TestCase):
             fixture.write("scripts/clis.list", "todo -\n")
             self.assert_fails(fixture, "clis", "todo is deliberately not shipped")
 
-    def test_unpinned_action(self):
+    def test_unpinned_action(self) -> None:
         with Fixture() as fixture:
             fixture.append(".github/workflows/check.yml", "      - uses: actions/checkout@v4\n")
             self.assert_fails(fixture, "pins", "not pinned to a commit SHA")
 
-    def test_bad_upstream(self):
+    def test_bad_upstream(self) -> None:
         with Fixture() as fixture:
             fixture.write("UPSTREAM", "https://example.invalid/usr\nnot-a-sha\n")
             self.assert_fails(fixture, "upstream")
 
-    def test_frontmatter_rejects_unknown_key(self):
+    def test_frontmatter_rejects_unknown_key(self) -> None:
         with Fixture() as fixture:
             skill = SKILL.format(name="bad", description="d").replace('description: "d"', 'license: "x"')
             fixture.skill("bad", skill)

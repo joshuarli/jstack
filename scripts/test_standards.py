@@ -7,6 +7,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from types import ModuleType
+from typing import override
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -15,9 +17,10 @@ STANDARDS = ROOT / ".agents/standards"
 WORK = ROOT / ".work/tmp"
 
 
-def load_cli():
+def load_cli() -> ModuleType:
     loader = importlib.machinery.SourceFileLoader("standards_cli", str(CLI))
     spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     loader.exec_module(module)
@@ -28,7 +31,7 @@ standards = load_cli()
 
 
 class Repo:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path) -> None:
         self.root = root
         root.mkdir()
         self.git("init", "-q", "-b", "main")
@@ -53,7 +56,7 @@ class Repo:
 def run(*args: str, cwd: Path, directory: Path = STANDARDS) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         (sys.executable, "-I", str(CLI), "--dir", str(directory), *args),
-        cwd=cwd, capture_output=True, text=True,
+        cwd=cwd, capture_output=True, text=True, check=False,
     )
 
 
@@ -63,7 +66,7 @@ def selected(result: subprocess.CompletedProcess[str]) -> set[str]:
 
 
 class PathTests(unittest.TestCase):
-    def test_gitignore_semantics(self):
+    def test_gitignore_semantics(self) -> None:
         cases = [
             ("*.sh", "a/b/x.sh", True),
             ("*.sh", "x.shx", False),
@@ -80,14 +83,15 @@ class PathTests(unittest.TestCase):
             with self.subTest(pattern=pattern, path=path):
                 self.assertEqual(expected, standards.paths_match([standards.compile_path(pattern)], path)[0])
 
-    def test_last_matching_pattern_wins(self):
+    def test_last_matching_pattern_wins(self) -> None:
         patterns = [standards.compile_path(p) for p in ("*", "!*.md", "keep.md")]
         self.assertEqual((False, "!*.md"), standards.paths_match(patterns, "docs/a.md"))
         self.assertEqual((True, "keep.md"), standards.paths_match(patterns, "docs/keep.md"))
 
 
 class SelectTests(unittest.TestCase):
-    def setUp(self):
+    @override
+    def setUp(self) -> None:
         WORK.mkdir(parents=True, exist_ok=True)
         self.tmp = tempfile.TemporaryDirectory(dir=WORK)
         self.repo = Repo(Path(self.tmp.name) / "repo")
@@ -96,34 +100,35 @@ class SelectTests(unittest.TestCase):
         self.repo.write("README.md", "hello\n")
         self.repo.commit()
 
-    def tearDown(self):
+    @override
+    def tearDown(self) -> None:
         self.tmp.cleanup()
 
     def select(self, *args: str) -> set[str]:
         return selected(run("select", "--json", *args, cwd=self.repo.root))
 
-    def test_clean_tree_selects_nothing(self):
+    def test_clean_tree_selects_nothing(self) -> None:
         self.assertEqual(set(), self.select())
 
-    def test_added_content_selects_its_standard(self):
+    def test_added_content_selects_its_standard(self) -> None:
         self.repo.write("app.py", "def f():\n    return 1\n\nsubprocess.run(cmd, shell=True)\n")
         self.assertIn("security", self.select())
 
-    def test_unchanged_content_does_not_select(self):
+    def test_unchanged_content_does_not_select(self) -> None:
         self.repo.write("app.py", "subprocess.run(cmd, shell=True)\n")
         self.repo.commit()
         self.repo.write("app.py", "subprocess.run(cmd, shell=True)\nprint('more')\n")
         self.assertNotIn("security", self.select())
 
-    def test_base_includes_committed_changes(self):
+    def test_base_includes_committed_changes(self) -> None:
         self.repo.write("app.py", "subprocess.run(cmd, shell=True)\n")
         self.repo.commit()
         self.assertIn("security", self.select("--base", "HEAD~1"))
 
-    def test_tree_selects_by_path(self):
+    def test_tree_selects_by_path(self) -> None:
         self.assertIn("typescript", self.select("--tree"))
 
-    def test_actions_and_prek_select_their_respective_inputs(self):
+    def test_actions_and_prek_select_their_respective_inputs(self) -> None:
         self.repo.write(".github/workflows/ci.yml", "name: ci\n")
         self.repo.write(".github/dependabot.yml", "version: 2\n")
         self.repo.write(".pre-commit-config.yaml", "repos: []\n")
@@ -131,10 +136,10 @@ class SelectTests(unittest.TestCase):
         self.assertEqual({"github-actions"}, self.select("--", ".github/dependabot.yml"))
         self.assertEqual({"prek"}, self.select("--", ".pre-commit-config.yaml"))
 
-    def test_explicit_file_selects_whole_content(self):
+    def test_explicit_file_selects_whole_content(self) -> None:
         self.assertEqual({"typescript"}, self.select("src/app.ts"))
 
-    def test_pure_rename_selects_path_only(self):
+    def test_pure_rename_selects_path_only(self) -> None:
         self.repo.write("lib/old.py", "import subprocess\n\ndef run(cmd):\n    subprocess.run(cmd, shell=True)\n")
         self.repo.commit()
         self.repo.git("mv", "lib/old.py", "lib/new.py")
@@ -143,7 +148,7 @@ class SelectTests(unittest.TestCase):
         self.assertNotIn("security", selected)
         self.assertNotIn("lifecycle-concurrency", selected)
 
-    def test_rename_with_added_content_selects_content(self):
+    def test_rename_with_added_content_selects_content(self) -> None:
         self.repo.write("lib/old.py", "def run(cmd):\n    return cmd\n")
         self.repo.commit()
         self.repo.git("mv", "lib/old.py", "lib/new.py")
@@ -155,7 +160,7 @@ class ResolveTests(unittest.TestCase):
     def resolve(self, *args: str, directory: Path = STANDARDS) -> subprocess.CompletedProcess[str]:
         return run("resolve", *args, cwd=ROOT, directory=directory)
 
-    def test_spaces_hyphens_and_case_resolve_to_one_standard(self):
+    def test_spaces_hyphens_and_case_resolve_to_one_standard(self) -> None:
         variants = (["github", "actions"], ["github-actions"], ["GitHub_Actions"], ["githubactions"], ["actions"])
         for variant in variants:
             with self.subTest(variant=variant):
@@ -169,12 +174,12 @@ class ResolveTests(unittest.TestCase):
         names = {item["name"] for item in json.loads(result.stdout)}
         self.assertEqual({"github-actions"}, names)
 
-    def test_unknown_name_fails_with_available_names(self):
+    def test_unknown_name_fails_with_available_names(self) -> None:
         result = self.resolve("no-such-standard-xyz")
         self.assertEqual(2, result.returncode)
         self.assertIn("github-actions", result.stderr)
 
-    def test_shared_token_fails_as_ambiguous(self):
+    def test_shared_token_fails_as_ambiguous(self) -> None:
         WORK.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=WORK) as directory:
             root = Path(directory)
@@ -197,20 +202,22 @@ class ResolveTests(unittest.TestCase):
 
 
 class CheckTests(unittest.TestCase):
-    def setUp(self):
+    @override
+    def setUp(self) -> None:
         WORK.mkdir(parents=True, exist_ok=True)
         self.tmp = tempfile.TemporaryDirectory(dir=WORK)
         self.directory = Path(self.tmp.name)
 
-    def tearDown(self):
+    @override
+    def tearDown(self) -> None:
         self.tmp.cleanup()
 
-    def test_repository_standards_are_valid(self):
+    def test_repository_standards_are_valid(self) -> None:
         result = run("check", cwd=ROOT)
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertIn("standards ok", result.stdout)
 
-    def test_invalid_example_fails_closed(self):
+    def test_invalid_example_fails_closed(self) -> None:
         (self.directory / "fixture.md").write_text(
             "+++\n"
             'name = "fixture"\n'
@@ -227,7 +234,7 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(1, result.returncode)
         self.assertIn("should match", result.stderr)
 
-    def test_missing_code_section_fails_closed(self):
+    def test_missing_code_section_fails_closed(self) -> None:
         (self.directory / "fixture.md").write_text(
             "+++\n"
             'name = "fixture"\n'
@@ -243,7 +250,7 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(1, result.returncode)
         self.assertIn("## Code", result.stderr)
 
-    def test_list_names_every_standard(self):
+    def test_list_names_every_standard(self) -> None:
         result = run("list", "--json", cwd=ROOT)
         self.assertEqual(0, result.returncode, result.stderr)
         expected = {
@@ -255,7 +262,7 @@ class CheckTests(unittest.TestCase):
 
 
 class SyncTests(unittest.TestCase):
-    def test_force_updates_adapted_standard_and_preserves_local_standard(self):
+    def test_force_updates_adapted_standard_and_preserves_local_standard(self) -> None:
         WORK.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=WORK) as directory:
             root = Path(directory)
@@ -284,7 +291,7 @@ class SyncTests(unittest.TestCase):
                 with self.subTest(options=options):
                     result = subprocess.run(
                         ("sh", str(script), *options, str(source.root)),
-                        cwd=destination.root, capture_output=True, text=True,
+                        cwd=destination.root, capture_output=True, text=True, check=False,
                     )
                     self.assertEqual(0, result.returncode, result.stderr)
                     self.assertEqual(expected, mirrored.read_text(encoding="utf-8"))
