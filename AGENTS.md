@@ -21,6 +21,8 @@ Keep credentials, private source and config, internal data, and real transcripts
 
 Read `.agents/skills/<name>/SKILL.md` when a person names a skill as `$<name>` or `/<name>`, even if it is manual-only. Resolve supporting files from the skill directory. Junior can choose listed skills from ordinary requests. Read a manual-only skill when a person names it or its outcome. A requested workflow may reuse another skill's procedure within its scope and authority.
 
+A request with `$owner <team>` targets the team's repositories instead of one repository. The production app's `owner` skill, a prototype for devinfra only, lists them, waits for the person to confirm, and runs the named skills once per confirmed repository.
+
 - `audit-implicit-state-machine`: types that admit forbidden states.
 - `audit-jstack`: audit jstack instructions and Junior sessions.
 - `audit-metrics`: user-perceived quality needs a metric and a gate.
