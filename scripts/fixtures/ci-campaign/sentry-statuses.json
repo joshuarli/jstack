@@ -1,0 +1,26 @@
+[
+ {
+  "context": "snapshots/upload",
+  "state": "success",
+  "target_url": "https://github.com/getsentry/sentry/actions/runs/46781656906",
+  "creator": {
+   "login": "github-actions[bot]"
+  }
+ },
+ {
+  "context": "Vercel",
+  "state": "success",
+  "target_url": "https://vercel.com/sentry/sentry/AYUhPsKMZrzXSb5c4QE2fg3mocZH",
+  "creator": {
+   "login": "vercel[bot]"
+  }
+ },
+ {
+  "context": "Vercel",
+  "state": "pending",
+  "target_url": "https://vercel.com/sentry/sentry/AYUhPsKMZrzXSb5c4QE2fg3mocZH",
+  "creator": {
+   "login": "vercel[bot]"
+  }
+ }
+]

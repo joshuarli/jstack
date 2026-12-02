@@ -1,0 +1,1003 @@
+#!/usr/bin/env python3
+"""Campaign record and CI evidence helper for optimize-ci campaigns.
+
+Owns one JSON record file and nothing else. Reads provider data dumps,
+writes only the record file and the evidence or comparison files it is
+asked to produce.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import hashlib
+import json
+import os
+import random
+import re
+import signal
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+
+SCHEMA = 1
+BOOTSTRAP = 1000
+SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+TERMINAL_OK = ("success", "skipped", "neutral")
+TERMINAL_BAD = ("failure", "cancelled", "timed_out", "canceled")
+TERMINAL = TERMINAL_OK + TERMINAL_BAD
+IDENTITY_FIELDS = (
+    "scenario",
+    "contract_digest",
+    "runner_class",
+    "selection",
+    "coverage",
+    "balancer",
+    "shards",
+)
+
+
+class CampaignError(Exception):
+    pass
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def parse_time(value: str) -> datetime:
+    text = value.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    moment = datetime.fromisoformat(text)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(timezone.utc)
+
+
+def load_json(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError as error:
+        raise CampaignError("missing file: " + str(path)) from error
+    except json.JSONDecodeError as error:
+        raise CampaignError("invalid JSON in " + str(path) + ": " + str(error)) from error
+
+
+def write_json(path: Path, value: Any) -> None:
+    if path.is_symlink():
+        raise CampaignError("refusing to replace symlink: " + str(path))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp-" + str(os.getpid()))
+    try:
+        with tmp.open("w", encoding="utf-8") as stream:
+            stream.write(json.dumps(value, indent=2, sort_keys=True) + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, path)
+        dir_fd = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+        raise
+
+
+def load_record(path: Path) -> dict[str, Any]:
+    value = load_json(path)
+    if not isinstance(value, dict) or value.get("schema") != SCHEMA:
+        raise CampaignError("not a ci-campaign record: " + str(path))
+    return value
+
+
+def save_record(path: Path, value: dict[str, Any]) -> None:
+    value["updated_at"] = utc_now()
+    write_json(path, value)
+
+
+def valid_sha(value: str) -> bool:
+    return bool(SHA_RE.match(value))
+
+
+def require_sha(value: str, field: str) -> str:
+    if not valid_sha(value):
+        raise CampaignError(field + " must be a 40-hex SHA, got " + value)
+    return value
+
+
+def get_experiment(record: dict[str, Any], experiment: str) -> dict[str, Any]:
+    try:
+        entry = record["experiments"][experiment]
+    except KeyError as error:
+        raise CampaignError("unknown experiment: " + experiment) from error
+    return entry
+
+
+def median(values: list[float]) -> float:
+    ordered = sorted(values)
+    middle = len(ordered) // 2
+    if len(ordered) % 2:
+        return ordered[middle]
+    return (ordered[middle - 1] + ordered[middle]) / 2
+
+
+def difference_interval(
+    accepted: list[float], candidate: list[float], seed: int
+) -> tuple[float, float]:
+    generator = random.Random(seed)
+    differences = []
+    for _ in range(BOOTSTRAP):
+        left = [generator.choice(accepted) for _ in accepted]
+        right = [generator.choice(candidate) for _ in candidate]
+        differences.append(median(right) - median(left))
+    differences.sort()
+    return differences[int(0.05 * (len(differences) - 1))], differences[int(0.95 * (len(differences) - 1))]
+
+
+def decide_samples(
+    baseline: list[float],
+    candidate: list[float],
+    direction: str,
+    threshold: float,
+    equivalent_within: float,
+    seed: int,
+    kind: str,
+) -> tuple[str, dict[str, Any]]:
+    base_median = median(baseline)
+    cand_median = median(candidate)
+    delta = cand_median - base_median
+    improvement = -delta if direction == "min" else delta
+    if kind == "wall_time":
+        low, high = difference_interval(baseline, candidate, seed)
+        improvement_low, improvement_high = (-high, -low) if direction == "min" else (low, high)
+    else:
+        improvement_low = improvement_high = improvement
+    detail: dict[str, Any] = {
+        "baseline_median": base_median,
+        "candidate_median": cand_median,
+        "improvement": improvement,
+        "threshold": threshold,
+        "improvement_interval": [improvement_low, improvement_high],
+        "equivalent_within": equivalent_within,
+    }
+    if improvement >= threshold and improvement_low >= threshold:
+        return "better", detail
+    if improvement <= -threshold and improvement_high <= -threshold:
+        return "worse", detail
+    if (
+        equivalent_within > 0
+        and improvement_low >= -equivalent_within
+        and improvement_high <= equivalent_within
+    ):
+        return "equivalent", detail
+    return "inconclusive", detail
+
+
+def command_init(options: argparse.Namespace) -> int:
+    path = Path(options.record)
+    if path.exists() and not options.force:
+        raise CampaignError("record exists: " + str(path) + " (use --force to replace)")
+    write_json(
+        path,
+        {
+            "schema": SCHEMA,
+            "campaign": options.campaign,
+            "objective": options.objective,
+            "created_at": utc_now(),
+            "updated_at": utc_now(),
+            "experiments": {},
+            "combinations": [],
+        },
+    )
+    print(str(path))
+    return 0
+
+
+def command_add_experiment(options: argparse.Namespace) -> int:
+    path = Path(options.record)
+    record = load_record(path)
+    if options.id in record["experiments"]:
+        raise CampaignError("experiment exists: " + options.id)
+    baseline = require_sha(options.baseline, "--baseline")
+    depends = [item for item in options.depends_on.split(",") if item] if options.depends_on else []
+    competes = [item for item in options.competes_with.split(",") if item] if options.competes_with else []
+    for name in depends + competes:
+        if name not in record["experiments"]:
+            raise CampaignError("unknown related experiment: " + name)
+    record["experiments"][options.id] = {
+        "id": options.id,
+        "hypothesis": options.hypothesis,
+        "mechanism": options.mechanism,
+        "scenario": options.scenario,
+        "contract_digest": options.contract_digest,
+        "owner": options.owner,
+        "budget": {"runs": options.budget_runs, "spent_runs": 0},
+        "owned_paths": options.owned_paths.split(",") if options.owned_paths else [],
+        "shared_resources": options.shared_resources.split(",") if options.shared_resources else [],
+        "depends_on": depends,
+        "competes_with": competes,
+        "baseline": {"revision": baseline},
+        "accepted": {"revision": baseline, "branch": None, "pr": None},
+        "attempts": [],
+        "branches": {},
+        "stack": {},
+        "disposition": "open",
+    }
+    save_record(path, record)
+    print(options.id)
+    return 0
+
+
+def command_set_branch(options: argparse.Namespace) -> int:
+    path = Path(options.record)
+    record = load_record(path)
+    entry = get_experiment(record, options.experiment)
+    if options.frozen not in ("true", "false"):
+        raise CampaignError("--frozen must be true or false")
+    entry["branches"][options.name] = {
+        "base": require_sha(options.base, "--base"),
+        "head": require_sha(options.head, "--head"),
+        "pr": options.pr,
+        "frozen": options.frozen == "true",
+    }
+    save_record(path, record)
+    print(options.name)
+    return 0
+
+
+def next_attempt(entry: dict[str, Any]) -> int:
+    return len(entry["attempts"]) + 1
+
+
+def command_propose(options: argparse.Namespace) -> int:
+    path = Path(options.record)
+    record = load_record(path)
+    entry = get_experiment(record, options.experiment)
+    candidate = require_sha(options.candidate_rev, "--candidate-rev")
+    base = require_sha(options.base_rev, "--base-rev")
+    accepted = entry["accepted"]["revision"]
+    if base != accepted and not options.rebase and not options.as_branch:
+        attempt = {
+            "attempt": next_attempt(entry),
+            "hypothesis": options.hypothesis or entry["hypothesis"],
+            "base_revision": base,
+            "candidate_revision": candidate,
+            "candidate_patch": options.patch,
+            "status": "rejected-stale",
+            "reason": "base " + base + " is not the accepted revision " + accepted,
+            "runs": [],
+            "decision": None,
+            "created_at": utc_now(),
+        }
+        entry["attempts"].append(attempt)
+        save_record(path, record)
+        print(
+            "ci-campaign: stale proposal: developed against " + base + ", accepted is " + accepted
+            + "; rebase it, or evaluate it with --as-branch as an independent family",
+            file=sys.stderr,
+        )
+        return 1
+    if options.as_branch:
+        if options.as_branch in record["experiments"]:
+            raise CampaignError("experiment exists: " + options.as_branch)
+        record["experiments"][options.as_branch] = {
+            "id": options.as_branch,
+            "hypothesis": options.hypothesis or entry["hypothesis"],
+            "mechanism": entry["mechanism"],
+            "scenario": entry["scenario"],
+            "contract_digest": entry["contract_digest"],
+            "owner": entry["owner"],
+            "budget": {"runs": entry["budget"]["runs"], "spent_runs": 0},
+            "owned_paths": entry["owned_paths"],
+            "shared_resources": entry["shared_resources"],
+            "depends_on": [],
+            "competes_with": [options.experiment],
+            "baseline": {"revision": base},
+            "accepted": {"revision": base, "branch": None, "pr": None},
+            "attempts": [],
+            "branches": {},
+            "stack": {},
+            "disposition": "open",
+        }
+        branched = record["experiments"][options.as_branch]
+        branched["attempts"].append(
+            {
+                "attempt": 1,
+                "hypothesis": options.hypothesis or entry["hypothesis"],
+                "base_revision": base,
+                "candidate_revision": candidate,
+                "candidate_patch": options.patch,
+                "status": "proposed",
+                "reason": "independent branch of " + options.experiment,
+                "runs": [],
+                "decision": None,
+                "created_at": utc_now(),
+            }
+        )
+        save_record(path, record)
+        print(options.as_branch + ":1")
+        return 0
+    attempt = {
+        "attempt": next_attempt(entry),
+        "hypothesis": options.hypothesis or entry["hypothesis"],
+        "base_revision": accepted if options.rebase else base,
+        "candidate_revision": candidate,
+        "candidate_patch": options.patch,
+        "status": "proposed",
+        "reason": "rebased onto " + accepted + "; rebuild the candidate there" if options.rebase else None,
+        "runs": [],
+        "decision": None,
+        "created_at": utc_now(),
+    }
+    entry["attempts"].append(attempt)
+    save_record(path, record)
+    print(options.experiment + ":" + str(attempt["attempt"]))
+    return 0
+
+
+def command_record_run(options: argparse.Namespace) -> int:
+    path = Path(options.record)
+    record = load_record(path)
+    entry = get_experiment(record, options.experiment)
+    matches = [item for item in entry["attempts"] if item["attempt"] == options.attempt]
+    if not matches:
+        raise CampaignError("unknown attempt: " + str(options.attempt))
+    attempt = matches[0]
+    if options.branch:
+        branch = entry["branches"].get(options.branch)
+        if branch is None:
+            raise CampaignError("unknown branch: " + options.branch)
+        if branch["frozen"]:
+            raise CampaignError("branch is frozen while its measurement is in flight: " + options.branch)
+    evidence = load_json(Path(options.evidence))
+    if not isinstance(evidence, dict) or "gates" not in evidence or "wall_s" not in evidence:
+        raise CampaignError("evidence file is not a normalized evidence record: " + options.evidence)
+    if options.side not in ("baseline", "candidate"):
+        raise CampaignError("--side must be baseline or candidate")
+    for run in attempt["runs"]:
+        if run["run_id"] == options.run_id:
+            run.update(
+                {
+                    "side": options.side,
+                    "evidence": evidence,
+                    "branch": options.branch,
+                    "conclusion": options.conclusion,
+                    "reattached_at": utc_now(),
+                }
+            )
+            save_record(path, record)
+            print(options.run_id + " reattached")
+            return 0
+    attempt["runs"].append(
+        {
+            "run_id": options.run_id,
+            "side": options.side,
+            "evidence": evidence,
+            "branch": options.branch,
+            "conclusion": options.conclusion,
+            "recorded_at": utc_now(),
+        }
+    )
+    if attempt["status"] == "proposed":
+        attempt["status"] = "measured"
+    entry["budget"]["spent_runs"] = entry["budget"].get("spent_runs", 0) + 1
+    save_record(path, record)
+    print(options.run_id + " recorded")
+    return 0
+
+
+def sample_values(attempt: dict[str, Any], side: str, metric: str) -> tuple[list[float], list[str]]:
+    values = []
+    problems = []
+    for run in attempt["runs"]:
+        if run["side"] != side:
+            continue
+        evidence = run["evidence"]
+        metrics = evidence.get("metrics") or {}
+        value = metrics.get(metric)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            problems.append(run["run_id"] + " has no numeric metric " + metric)
+            continue
+        if not evidence.get("complete_run", False):
+            problems.append(run["run_id"] + " is not a complete run")
+            continue
+        values.append(float(value))
+    return values, problems
+
+
+def command_decide(options: argparse.Namespace) -> int:
+    path = Path(options.record)
+    record = load_record(path)
+    entry = get_experiment(record, options.experiment)
+    matches = [item for item in entry["attempts"] if item["attempt"] == options.attempt]
+    if not matches:
+        raise CampaignError("unknown attempt: " + str(options.attempt))
+    attempt = matches[0]
+    if options.plan not in ("screening", "confirmation"):
+        raise CampaignError("--plan must be screening or confirmation")
+    if options.direction not in ("min", "max"):
+        raise CampaignError("--direction must be min or max")
+    baseline, baseline_problems = sample_values(attempt, "baseline", options.metric)
+    candidate, candidate_problems = sample_values(attempt, "candidate", options.metric)
+    problems = baseline_problems + candidate_problems
+    scenarios = {
+        run["evidence"].get("scenario") for run in attempt["runs"] if isinstance(run.get("evidence"), dict)
+    }
+    if len(scenarios) > 1:
+        problems.append("runs span scenarios: " + ", ".join(sorted(str(item) for item in scenarios)))
+    if problems:
+        attempt["decision"] = {
+            "plan": options.plan,
+            "result": "invalid",
+            "problems": problems,
+            "decided_at": utc_now(),
+        }
+        attempt["status"] = "invalid"
+        save_record(path, record)
+        print(json.dumps({"result": "invalid", "problems": problems}, indent=2))
+        return 1
+    if options.kind == "wall_time" and (len(baseline) < 3 or len(candidate) < 3):
+        attempt["decision"] = {
+            "plan": options.plan,
+            "result": "inconclusive",
+            "problems": ["fewer than 3 samples per side for wall_time"],
+            "decided_at": utc_now(),
+        }
+        attempt["status"] = "measured"
+        save_record(path, record)
+        print(json.dumps({"result": "inconclusive", "reason": "fewer than 3 samples per side"}, indent=2))
+        return 0
+    base_median = median(baseline)
+    threshold = max(abs(base_median) * options.improvement_rel, options.improvement_abs)
+    equivalent_within = max(abs(base_median) * options.equivalence_rel, 0.0)
+    seed = int(hashlib.sha256(" ".join(sorted(run["run_id"] for run in attempt["runs"])).encode()).hexdigest()[:16], 16)
+    result, detail = decide_samples(
+        baseline, candidate, options.direction, threshold, equivalent_within, seed, options.kind
+    )
+    attempt["decision"] = {
+        "plan": options.plan,
+        "result": result,
+        "metric": options.metric,
+        "kind": options.kind,
+        "detail": detail,
+        "decided_at": utc_now(),
+    }
+    if result == "better":
+        expected = entry["accepted"]["revision"]
+        candidate_rev = attempt["candidate_revision"]
+        if attempt["base_revision"] != expected:
+            attempt["decision"]["result"] = "invalid"
+            attempt["decision"]["problems"] = [
+                "accepted revision moved to " + expected + " during the run"
+            ]
+            attempt["status"] = "invalid"
+        else:
+            entry["accepted"]["revision"] = candidate_rev
+            attempt["status"] = "accepted"
+            attempt["decision"]["accepted_after"] = candidate_rev
+    elif result in ("worse", "equivalent", "inconclusive"):
+        attempt["status"] = "measured"
+    save_record(path, record)
+    print(json.dumps({"result": attempt["decision"]["result"], "detail": detail}, indent=2))
+    return 0
+
+
+def command_combine(options: argparse.Namespace) -> int:
+    path = Path(options.record)
+    record = load_record(path)
+    entry = get_experiment(record, options.experiment)
+    base = require_sha(options.base, "--base")
+    sources = []
+    for name in options.from_experiment:
+        source = get_experiment(record, name)
+        sources.append({"experiment": name, "accepted_revision": source["accepted"]["revision"]})
+    record["combinations"].append(
+        {
+            "into": options.experiment,
+            "composition_of": sources,
+            "base": base,
+            "branch": options.branch,
+            "status": "proposed",
+            "needs_remeasure": True,
+            "created_at": utc_now(),
+        }
+    )
+    if entry["disposition"] == "open":
+        entry["disposition"] = "confirm"
+    save_record(path, record)
+    print("combination proposed; apply the patches to " + base + " and measure that composition")
+    return 0
+
+
+def read_items(path: Path, key: str) -> tuple[list[dict[str, Any]], int | None]:
+    value = load_json(path)
+    if isinstance(value, dict) and key in value and isinstance(value[key], list):
+        items = value[key]
+        total = value.get("total_count")
+        return items, total if isinstance(total, int) else None
+    if isinstance(value, list):
+        return value, None
+    raise CampaignError("expected a list or an object with " + key + " in " + str(path))
+
+
+def complete_collection(count: int, totals: list[int | None], expected: int | None) -> bool:
+    if expected is not None:
+        return count >= expected
+    known = [item for item in totals if item is not None]
+    if known:
+        return count >= max(known)
+    return True
+
+
+def gate_observation(
+    source: str,
+    app: str | None,
+    state: str,
+    conclusion: str | None,
+    started: str | None,
+    completed: str | None,
+    attempt: int | None = None,
+) -> dict[str, Any]:
+    duration = None
+    if started and completed:
+        try:
+            duration = (parse_time(completed) - parse_time(started)).total_seconds()
+        except ValueError:
+            duration = None
+    return {
+        "source": source,
+        "app": app,
+        "attempt": attempt,
+        "state": state,
+        "conclusion": conclusion,
+        "started_at": started,
+        "completed_at": completed,
+        "duration_s": duration,
+    }
+
+
+def latest_observation(observations: list[dict[str, Any]]) -> dict[str, Any] | None:
+    if not observations:
+        return None
+    return max(observations, key=lambda item: (item.get("attempt") or 0, item.get("completed_at") or ""))
+
+
+def resolve_gate(observations: list[dict[str, Any]]) -> tuple[str, dict[str, Any] | None]:
+    if not observations:
+        return "unobserved", None
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for item in observations:
+        groups.setdefault((item["source"], str(item["app"])), []).append(item)
+    latest = [item for items in groups.values() if (item := latest_observation(items)) is not None]
+    terminal = [item for item in latest if item["state"] == "completed" and item["conclusion"] in TERMINAL]
+    bad = [item for item in terminal if item["conclusion"] in TERMINAL_BAD]
+    if bad:
+        return bad[0]["conclusion"], bad[0]
+    if any(item["state"] != "completed" or item["conclusion"] not in TERMINAL for item in latest):
+        return "running", None
+    good = [item for item in terminal if item["conclusion"] in TERMINAL_OK]
+    if good and len(good) == len(terminal):
+        finished = [item for item in terminal if item["completed_at"]]
+        via = max(finished, key=lambda item: item["completed_at"]) if finished else good[-1]
+        if all(item["conclusion"] == "skipped" for item in good):
+            return "skipped", via
+        return "success", via
+    return "unobserved", None
+
+
+def command_collect(options: argparse.Namespace) -> int:
+    jobs: list[dict[str, Any]] = []
+    job_totals: list[int | None] = []
+    for raw in options.jobs or []:
+        items, total = read_items(Path(raw), "jobs")
+        jobs.extend(items)
+        job_totals.append(total)
+    jobs_complete = complete_collection(len(jobs), job_totals, options.total_jobs)
+    checks, check_total = read_items(Path(options.checks), "check_runs")
+    checks_complete = complete_collection(len(checks), [check_total], options.total_checks)
+    statuses, status_total = read_items(Path(options.statuses), "statuses")
+    statuses_complete = complete_collection(len(statuses), [status_total], options.total_statuses)
+    required = load_json(Path(options.required))
+    if not isinstance(required, list):
+        raise CampaignError("required file must be a list of {context, app}")
+    jobs_by_name: dict[str, list[dict[str, Any]]] = {}
+    for job in jobs:
+        jobs_by_name.setdefault(str(job.get("name")), []).append(job)
+    checks_by_gate: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for run in checks:
+        app = run.get("app") or {}
+        checks_by_gate.setdefault((str(run.get("name")), str(app.get("slug"))), []).append(run)
+    statuses_by_context: dict[str, list[dict[str, Any]]] = {}
+    for status in statuses:
+        statuses_by_context.setdefault(str(status.get("context")), []).append(status)
+    gates: dict[str, Any] = {}
+    for entry in required:
+        context = str(entry.get("context"))
+        app = entry.get("app")
+        observations = []
+        if app is None or app == "github-actions":
+            for job in jobs_by_name.get(context, []):
+                attempt = job.get("run_attempt")
+                observations.append(
+                    gate_observation(
+                        "actions", "github-actions", str(job.get("status", "completed")),
+                        job.get("conclusion"), job.get("started_at"), job.get("completed_at"),
+                        attempt if isinstance(attempt, int) else None,
+                    )
+                )
+        for (name, slug), runs in checks_by_gate.items():
+            if name != context:
+                continue
+            if app is not None and slug != app:
+                continue
+            for run in runs:
+                observations.append(
+                    gate_observation(
+                        "check-runs", slug, str(run.get("status", "completed")),
+                        run.get("conclusion"), run.get("started_at"), run.get("completed_at"),
+                    )
+                )
+        for status in statuses_by_context.get(context, []):
+            state = str(status.get("state"))
+            conclusion = {"success": "success", "failure": "failure", "pending": None}.get(state, state)
+            observations.append(
+                gate_observation("statuses", None, "completed" if conclusion else "queued", conclusion, None, None)
+            )
+        state, via = resolve_gate(observations)
+        gates[context] = {
+            "required_app": app,
+            "state": state,
+            "observations": observations,
+            "attempts": len(observations),
+            "completed_at": via["completed_at"] if via else None,
+            "duration_s": via["duration_s"] if via else None,
+            "via": via["source"] if via else None,
+        }
+    unobserved = sorted(name for name, gate in gates.items() if gate["state"] in ("unobserved", "running"))
+    failed = sorted(name for name, gate in gates.items() if gate["state"] in TERMINAL_BAD)
+    skipped = sorted(name for name, gate in gates.items() if gate["state"] == "skipped")
+    trigger = parse_time(options.trigger)
+    complete_run = (
+        not unobserved
+        and all(gate["state"] in TERMINAL_OK for gate in gates.values())
+        and all((jobs_complete, checks_complete, statuses_complete))
+    )
+    wall_s: float | None = None
+    critical_gate: str | None = None
+    if not unobserved and gates:
+        latest = max(
+            (gate["completed_at"] for gate in gates.values() if gate.get("completed_at")),
+            default=None,
+        )
+        if latest is not None:
+            wall_s = (parse_time(latest) - trigger).total_seconds()
+            critical_gate = max(
+                gates, key=lambda name: gates[name].get("completed_at") or ""
+            )
+    components: dict[str, float | None] = {
+        "queue_s": None,
+        "runner_wait_s": None,
+        "setup_s": None,
+        "execution_s": None,
+        "downstream_s": None,
+    }
+    component_notes = [
+        "components stay null where the provider dump does not expose them;",
+        "pass --components with caller-derived values to fill them in.",
+    ]
+    if options.components:
+        override = load_json(Path(options.components))
+        if not isinstance(override, dict):
+            raise CampaignError("--components must be a JSON object")
+        for name in components:
+            if name in override and isinstance(override[name], (int, float)):
+                components[name] = float(override[name])
+    evidence: dict[str, Any] = {
+        "schema": SCHEMA,
+        "scenario": options.scenario,
+        "contract_digest": options.contract_digest,
+        "trigger": options.trigger,
+        "head": options.head,
+        "base": options.base,
+        "merge_revision": options.merge_revision,
+        "runner_class": options.runner_class,
+        "cache": options.cache,
+        "coverage": options.coverage,
+        "balancer": options.balancer,
+        "selection": options.selection,
+        "shards": options.shards,
+        "sources_complete": {"jobs": jobs_complete, "checks": checks_complete, "statuses": statuses_complete},
+        "gates": gates,
+        "unobserved": unobserved,
+        "failed": failed,
+        "skipped": skipped,
+        "wall_s": wall_s,
+        "critical_gate": critical_gate,
+        "components": components,
+        "component_notes": component_notes,
+        "metrics": {"wall_s": wall_s} if wall_s is not None else {},
+        "complete_run": complete_run,
+        "collected_at": utc_now(),
+    }
+    if options.metrics:
+        extra = load_json(Path(options.metrics))
+        if not isinstance(extra, dict):
+            raise CampaignError("--metrics must be a JSON object")
+        evidence["metrics"].update(extra)
+    write_json(Path(options.out), evidence)
+    print(options.out)
+    return 0
+
+
+def command_compare(options: argparse.Namespace) -> int:
+    baseline = load_json(Path(options.baseline))
+    candidate = load_json(Path(options.candidate))
+    differing = sorted(
+        field
+        for field in IDENTITY_FIELDS
+        if baseline.get(field) != candidate.get(field)
+    )
+    unrecorded = sorted(field for field in IDENTITY_FIELDS if baseline.get(field) is None)
+    incomplete: list[str] = []
+    for label, evidence in (("baseline", baseline), ("candidate", candidate)):
+        sources = evidence.get("sources_complete") or {}
+        for source, complete in sources.items():
+            if complete is not True:
+                incomplete.append(label + "." + source)
+        for gate in evidence.get("unobserved") or []:
+            incomplete.append(label + ".gate:" + gate)
+    if differing or incomplete:
+        report = {"comparable": False, "differing": differing, "incomplete": sorted(incomplete)}
+        if options.out:
+            write_json(Path(options.out), report)
+        print(json.dumps(report, indent=2))
+        return 1
+    base_wall = baseline.get("wall_s")
+    cand_wall = candidate.get("wall_s")
+    if base_wall is None or cand_wall is None:
+        report = {"comparable": False, "differing": [], "incomplete": ["missing wall_s"]}
+        if options.out:
+            write_json(Path(options.out), report)
+        print(json.dumps(report, indent=2))
+        return 1
+    gate_deltas = {}
+    for name, base_gate in (baseline.get("gates") or {}).items():
+        cand_gate = (candidate.get("gates") or {}).get(name)
+        if cand_gate is None:
+            continue
+        if base_gate.get("duration_s") is not None and cand_gate.get("duration_s") is not None:
+            gate_deltas[name] = cand_gate["duration_s"] - base_gate["duration_s"]
+    report = {
+        "comparable": True,
+        "baseline_wall_s": base_wall,
+        "candidate_wall_s": cand_wall,
+        "delta_s": cand_wall - base_wall,
+        "relative": (cand_wall - base_wall) / abs(base_wall) if base_wall else None,
+        "critical_gate": {"baseline": baseline.get("critical_gate"), "candidate": candidate.get("critical_gate")},
+        "gate_deltas_s": gate_deltas,
+        "unrecorded_identities": unrecorded,
+    }
+    if options.out:
+        write_json(Path(options.out), report)
+    print(json.dumps(report, indent=2))
+    return 0
+
+
+def summarize_experiment(entry: dict[str, Any]) -> dict[str, Any]:
+    last_result = None
+    for attempt in reversed(entry["attempts"]):
+        decision = attempt.get("decision")
+        if decision and decision.get("result"):
+            last_result = decision["result"]
+            break
+    pending = [item for item in entry["attempts"] if item["status"] in ("proposed", "measured")]
+    return {
+        "disposition": entry["disposition"],
+        "accepted": entry["accepted"]["revision"],
+        "attempts": len(entry["attempts"]),
+        "last_result": last_result,
+        "pending_attempts": [item["attempt"] for item in pending],
+        "budget": entry["budget"],
+    }
+
+
+def command_status(options: argparse.Namespace) -> int:
+    record = load_record(Path(options.record))
+    summary = {
+        "campaign": record["campaign"],
+        "objective": record["objective"],
+        "experiments": {
+            name: summarize_experiment(entry) for name, entry in record["experiments"].items()
+        },
+        "combinations": [
+            {
+                "into": item["into"],
+                "composition_of": [source["experiment"] for source in item["composition_of"]],
+                "status": item["status"],
+            }
+            for item in record.get("combinations", [])
+        ],
+        "updated_at": record.get("updated_at"),
+    }
+    print(json.dumps(summary, indent=2))
+    return 0
+
+
+def command_context(options: argparse.Namespace) -> int:
+    record = load_record(Path(options.record))
+    lines = [
+        "campaign " + record["campaign"] + ": " + record["objective"],
+        "record: " + options.record,
+    ]
+    for name, entry in record["experiments"].items():
+        summary = summarize_experiment(entry)
+        lines.append(
+            "experiment " + name + ": " + summary["disposition"]
+            + ", accepted " + summary["accepted"][:12]
+            + ", attempts " + str(summary["attempts"])
+            + ", last " + str(summary["last_result"])
+            + ", pending " + str(summary["pending_attempts"])
+            + ", budget " + str(summary["budget"]["spent_runs"]) + "/" + str(summary["budget"]["runs"])
+        )
+    for item in record.get("combinations", []):
+        lines.append(
+            "combination into " + item["into"] + " from "
+            + "+".join(source["experiment"] for source in item["composition_of"])
+            + ": " + item["status"] + ", remeasure before trusting it"
+        )
+    lines.append("next: reconcile remote runs, branches, and PRs before dispatching anything new.")
+    print("\n".join(lines))
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="ci-campaign",
+        description="Exit 0: done, verdict recorded. Exit 1: negative verdict recorded "
+        "(stale proposal, incompatible evidence, invalid decision). Exit 2: tool or usage error. "
+        "Ctrl-C stops after the current write; record writes are atomic.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    init = sub.add_parser("init", help="create a campaign record")
+    init.add_argument("--record", required=True)
+    init.add_argument("--campaign", required=True)
+    init.add_argument("--objective", required=True)
+    init.add_argument("--force", action="store_true")
+    init.set_defaults(function=command_init)
+
+    add = sub.add_parser("add-experiment", help="register an experiment family")
+    add.add_argument("--record", required=True)
+    add.add_argument("--id", required=True)
+    add.add_argument("--hypothesis", required=True)
+    add.add_argument("--mechanism", required=True)
+    add.add_argument("--scenario", required=True)
+    add.add_argument("--baseline", required=True)
+    add.add_argument("--contract-digest", default=None)
+    add.add_argument("--owner", default=None)
+    add.add_argument("--budget-runs", type=int, default=10)
+    add.add_argument("--owned-paths", default=None)
+    add.add_argument("--shared-resources", default=None)
+    add.add_argument("--depends-on", default=None)
+    add.add_argument("--competes-with", default=None)
+    add.set_defaults(function=command_add_experiment)
+
+    branch = sub.add_parser("set-branch", help="record a branch composition")
+    branch.add_argument("--record", required=True)
+    branch.add_argument("--experiment", required=True)
+    branch.add_argument("--name", required=True)
+    branch.add_argument("--base", required=True)
+    branch.add_argument("--head", required=True)
+    branch.add_argument("--pr", type=int, default=None)
+    branch.add_argument("--frozen", default="false")
+    branch.set_defaults(function=command_set_branch)
+
+    propose = sub.add_parser("propose", help="propose a candidate against the accepted revision")
+    propose.add_argument("--record", required=True)
+    propose.add_argument("--experiment", required=True)
+    propose.add_argument("--candidate-rev", required=True)
+    propose.add_argument("--base-rev", required=True)
+    propose.add_argument("--hypothesis", default=None)
+    propose.add_argument("--patch", default=None)
+    propose.add_argument("--rebase", action="store_true")
+    propose.add_argument("--as-branch", default=None)
+    propose.set_defaults(function=command_propose)
+
+    record_run = sub.add_parser("record-run", help="attach provider evidence to an attempt")
+    record_run.add_argument("--record", required=True)
+    record_run.add_argument("--experiment", required=True)
+    record_run.add_argument("--attempt", type=int, required=True)
+    record_run.add_argument("--run-id", required=True)
+    record_run.add_argument("--side", required=True)
+    record_run.add_argument("--evidence", required=True)
+    record_run.add_argument("--branch", default=None)
+    record_run.add_argument("--conclusion", default=None)
+    record_run.set_defaults(function=command_record_run)
+
+    decide = sub.add_parser("decide", help="decide an attempt from recorded runs")
+    decide.add_argument("--record", required=True)
+    decide.add_argument("--experiment", required=True)
+    decide.add_argument("--attempt", type=int, required=True)
+    decide.add_argument("--plan", default="screening")
+    decide.add_argument("--metric", default="wall_s")
+    decide.add_argument("--kind", default="wall_time")
+    decide.add_argument("--direction", default="min")
+    decide.add_argument("--improvement-rel", type=float, default=0.05)
+    decide.add_argument("--improvement-abs", type=float, default=0.0)
+    decide.add_argument("--equivalence-rel", type=float, default=0.0)
+    decide.set_defaults(function=command_decide)
+
+    collect = sub.add_parser("collect", help="normalize provider dumps into evidence")
+    collect.add_argument("--jobs", action="append", default=None)
+    collect.add_argument("--checks", required=True)
+    collect.add_argument("--statuses", required=True)
+    collect.add_argument("--required", required=True)
+    collect.add_argument("--trigger", required=True)
+    collect.add_argument("--scenario", required=True)
+    collect.add_argument("--out", required=True)
+    collect.add_argument("--total-jobs", type=int, default=None)
+    collect.add_argument("--total-checks", type=int, default=None)
+    collect.add_argument("--total-statuses", type=int, default=None)
+    collect.add_argument("--contract-digest", default=None)
+    collect.add_argument("--head", default=None)
+    collect.add_argument("--base", default=None)
+    collect.add_argument("--merge-revision", default=None)
+    collect.add_argument("--runner-class", default=None)
+    collect.add_argument("--cache", default=None)
+    collect.add_argument("--coverage", default=None)
+    collect.add_argument("--balancer", default=None)
+    collect.add_argument("--selection", default=None)
+    collect.add_argument("--shards", default=None)
+    collect.add_argument("--components", default=None)
+    collect.add_argument("--metrics", default=None)
+    collect.set_defaults(function=command_collect)
+
+    compare = sub.add_parser("compare", help="judge two evidence files comparable or not")
+    compare.add_argument("--baseline", required=True)
+    compare.add_argument("--candidate", required=True)
+    compare.add_argument("--out", default=None)
+    compare.set_defaults(function=command_compare)
+
+    combine = sub.add_parser("combine", help="record a composition of accepted changes")
+    combine.add_argument("--record", required=True)
+    combine.add_argument("--experiment", required=True)
+    combine.add_argument("--from-experiment", action="append", required=True)
+    combine.add_argument("--base", required=True)
+    combine.add_argument("--branch", default=None)
+    combine.set_defaults(function=command_combine)
+
+    status = sub.add_parser("status", help="resume brief for the campaign record")
+    status.add_argument("--record", required=True)
+    status.set_defaults(function=command_status)
+
+    context = sub.add_parser("context", help="one-screen continuation brief")
+    context.add_argument("--record", required=True)
+    context.set_defaults(function=command_context)
+
+    return parser
+
+
+def main() -> int:
+    options = build_parser().parse_args()
+    try:
+        return options.function(options)
+    except CampaignError as error:
+        print("ci-campaign: " + str(error), file=sys.stderr)
+        return 2
+    except OSError as error:
+        print("ci-campaign: " + str(error), file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("ci-campaign: interrupted; the record keeps its last saved state", file=sys.stderr)
+        signal.signal(signal.SIGINT, signal.SIG_DFL)
+        os.kill(os.getpid(), signal.SIGINT)
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

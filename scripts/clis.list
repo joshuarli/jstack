@@ -1,5 +1,6 @@
 # name          source
 check           -
+ci-campaign     -
 mdtool          tools/mdtool/src/mdtool.py
 standards       tools/standards/standards.py
 sync-from-usr   -
