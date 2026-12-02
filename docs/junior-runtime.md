@@ -19,6 +19,7 @@ The jstack Workspace contains the jstack, Junior, and production app checkouts. 
 | Validate a staged public tree or CLI contract | [jstack verification](maintenance.md). |
 | Prepare tools or files for a Workspace | The Workspace setup script runs after checkout during snapshot preparation. Plugin manifests declare app dependencies and postinstall steps. |
 | Check an action after it runs | An app plugin can use `afterToolExecute` to check the active Workspace and add guidance. |
+| Run the Done gate after a commit | The production app's `jstack-gate` plugin runs `standards select` and `skill-paths` after a new commit in the jstack Workspace and adds a note with the matches. The note does not replace the gate in [maintenance](maintenance.md). |
 | Block or redirect a tool call | An app plugin can use `beforeToolExecute`. Scope it to the Workspace, tool, and destination. Test allow, deny, and irrelevant-Workspace paths in the app. Retain Git index and publication checks. |
 
-[Workspace snapshot setup](https://github.com/getsentry/junior/blob/main/packages/docs/src/content/docs/operate/sandbox-snapshots.md) · [Plugin runtime hooks](https://github.com/getsentry/junior/blob/main/packages/docs/src/content/docs/extend/build-a-plugin.md#runtime-hooks)
+[Workspace snapshot setup](https://github.com/getsentry/junior/blob/main/packages/docs/src/content/docs/operate/sandbox-snapshots.md) · [Plugin runtime hooks](https://github.com/getsentry/junior/blob/main/packages/docs/src/content/docs/extend/build-a-plugin.md#runtime-hooks) · [jstack-gate plugin](https://github.com/getsentry/junior-prod/blob/main/app/jstack-gate/plugin.ts)
