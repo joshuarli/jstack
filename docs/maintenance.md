@@ -23,6 +23,6 @@ Review the staged diff for private content. The checker scans the Git index for 
 
 Stage only your work. Commit each coherent change as `type(scope): subject`, with an imperative lowercase subject of at most 72 characters and no trailing period. Use `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`, or `revert`. Explain why in the body and mark contract changes with `!` or a `BREAKING CHANGE:` footer. Preserve each commit when merging. Run the repository's configured formatter on touched files.
 
-Open a draft PR unless asked otherwise. Confine GitHub posts to Joshua's repositories unless the person authorizes another repository. Junior lacks push access to jstack. In Junior, commit locally and attach a `git format-patch` file for the owner to apply with `git am`.
+Open a draft PR unless asked otherwise. Confine GitHub posts to Joshua's repositories unless the person authorizes another repository. Junior never gets push access to jstack. In Junior, commit locally and attach a `git format-patch` file for the owner to apply with `git am`. That attachment publishes the change: do not report missing push access as a gap, blocker, or owner decision, and do not ask for access.
 
 For an explicit request to fix CI, reproduce locally, fix, push to the branch, retrigger with `gh`, and iterate until green. [Green procedure](../.agents/skills/green/SKILL.md)
