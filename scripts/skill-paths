@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""List the skills whose `paths` frontmatter matches the files a change touches."""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from typing import Sequence
+
+JSTACK_SKILLS = Path(__file__).resolve().parents[1] / ".agents/skills"
+BRACE = re.compile(r"\{([^{}]*)\}")
+
+
+class Failure(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Skill:
+    name: str
+    path: Path
+    patterns: tuple[str, ...]
+
+
+def git(root: Path, *args: str) -> str:
+    result = subprocess.run(("git", "-C", str(root), *args), capture_output=True, text=True)
+    if result.returncode != 0:
+        raise Failure(f"git {' '.join(args)}: {result.stderr.strip()}")
+    return result.stdout
+
+
+def default_upstream(root: Path) -> str:
+    for ref in ("refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/remotes/origin/master"):
+        if subprocess.run(("git", "-C", str(root), "rev-parse", "-q", "--verify", ref), capture_output=True).returncode == 0:
+            return ref
+    raise Failure("no origin/HEAD, origin/main, or origin/master; pass --base")
+
+
+def changed_files(root: Path, base: str | None) -> list[str]:
+    merge_base = git(root, "merge-base", "HEAD", base or default_upstream(root)).strip()
+    tracked = git(root, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=d", merge_base, "--")
+    untracked = git(root, "ls-files", "-z", "--others", "--exclude-standard")
+    return sorted({name for name in (tracked + untracked).split("\0") if name})
+
+
+def expand_braces(pattern: str) -> list[str]:
+    match = BRACE.search(pattern)
+    if not match:
+        return [pattern]
+    head, tail = pattern[: match.start()], pattern[match.end() :]
+    return [out for option in match.group(1).split(",") for out in expand_braces(head + option + tail)]
+
+
+def unquote(value: str) -> str:
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        return value[1:-1]
+    return value
+
+
+def frontmatter_lines(text: str) -> list[str]:
+    if not text.startswith("---\n"):
+        return []
+    end = text.find("\n---\n", 4)
+    return text[4:end].splitlines() if end >= 0 else []
+
+
+def read_skill(skill_md: Path) -> Skill | None:
+    """Return the skill's `paths` patterns, or None when it has none or is manual-only."""
+    lines = frontmatter_lines(skill_md.read_text(encoding="utf-8"))
+    fields: dict[str, str] = {}
+    items: list[str] = []
+    for index, raw in enumerate(lines):
+        if raw[:1].isspace() or ":" not in raw:
+            continue
+        key, value = raw.split(":", 1)
+        fields[key] = value.strip()
+        if key == "paths" and not value.strip():
+            for item in lines[index + 1 :]:
+                if not item.lstrip().startswith("- "):
+                    break
+                items.append(unquote(item.lstrip()[2:]))
+    if fields.get("disable-model-invocation") == "true":
+        return None
+    raw_paths = fields.get("paths", "")
+    if raw_paths.startswith("[") and raw_paths.endswith("]"):
+        raw_paths = raw_paths[1:-1]
+    candidates = items or [unquote(part) for part in unquote(raw_paths).split(",")]
+    patterns = tuple(expanded for c in candidates if c.strip() for expanded in expand_braces(c.strip()))
+    if not patterns:
+        return None
+    return Skill(unquote(fields.get("name", "")) or skill_md.parent.name, skill_md, patterns)
+
+
+def discover(roots: Sequence[Path]) -> list[Skill]:
+    skills = [skill for root in roots for md in sorted(root.glob("*/SKILL.md")) if (skill := read_skill(md))]
+    return sorted(skills, key=lambda skill: skill.name)
+
+
+def matches(skills: Sequence[Skill], files: Sequence[str]) -> dict[Skill, list[str]]:
+    found: dict[Skill, list[str]] = {}
+    for skill in skills:
+        hits = [name for name in files if any(PurePosixPath(name).full_match(p) for p in skill.patterns)]
+        if hits:
+            found[skill] = hits
+    return found
+
+
+def parser() -> argparse.ArgumentParser:
+    cli = argparse.ArgumentParser(
+        prog="skill-paths",
+        description="List skills whose `paths` frontmatter matches changed files. "
+        "Changed files are the working tree and untracked files against the merge base of HEAD and --base.",
+        epilog="examples:\n  skill-paths\n  skill-paths --base origin/main --json\n  skill-paths --skills .agents/skills tests/test_a.py",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    cli.add_argument("files", nargs="*", help="match these repository-relative files instead of the diff")
+    cli.add_argument("--base", metavar="REV", help="merge-base target; default origin/HEAD, origin/main, or origin/master")
+    cli.add_argument("--skills", metavar="DIR", action="append", type=Path, default=[], help="also read skills from DIR; repeatable")
+    cli.add_argument("--json", action="store_true", help="print a JSON list of {skill, skill_md, files}")
+    return cli
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    cli = parser()
+    args = cli.parse_args(argv)
+    if args.files and args.base:
+        cli.error("files cannot be combined with --base")
+    try:
+        root = Path(git(Path.cwd(), "rev-parse", "--show-toplevel").strip())
+        roots = [JSTACK_SKILLS, root / ".agents/skills", *args.skills]
+        unique_roots = list(dict.fromkeys(r.resolve() for r in roots if r.is_dir()))
+        files = sorted(set(args.files)) if args.files else changed_files(root, args.base)
+        found = matches(discover(unique_roots), files)
+    except Failure as exc:
+        print(f"skill-paths: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps([{"skill": s.name, "skill_md": str(s.path), "files": f} for s, f in found.items()], indent=2))
+    else:
+        for skill, hits in found.items():
+            print(f"{skill.name}\t{skill.path}\t{' '.join(hits)}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

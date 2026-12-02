@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 VERSION = "1"
-ALLOWED_KEYS = {"name", "description", "disable-model-invocation"}
+ALLOWED_KEYS = {"name", "description", "disable-model-invocation", "paths"}
 FORBIDDEN_LITERALS = ("~/", "harnesses.json", "sh sync")
 HARNESS_RE = re.compile(r"(?i)\bmuse\b|opencode")
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")

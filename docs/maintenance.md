@@ -4,9 +4,10 @@ For code changes in each target checkout, select the standards for the diff. Fro
 
 ```sh
 python3.14 ../jstack/scripts/standards select --base BASE
+python3.14 ../jstack/scripts/skill-paths --base BASE
 ```
 
-1. Apply each selected standard's `## Code` rules to touched lines. Run [simplify](../.agents/skills/simplify/SKILL.md) on the diff.
+1. Apply each selected standard's `## Code` rules to touched lines. Read each skill that `skill-paths` lists, from jstack or the target's `.agents/skills`, whose `paths` frontmatter matches a changed file. Run [simplify](../.agents/skills/simplify/SKILL.md) on the diff.
 2. Fix docs, skills, tests, and configs made stale by the change.
 3. Run new or changed tests on the target CI runtime version. Name tests no CI job runs.
 
