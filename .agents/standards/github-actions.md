@@ -107,7 +107,7 @@ Every touched workflow and action grants least privilege. Fix a finding in the c
 ### Verify
 
 - Run the module's tests with `node --test` or the repo's Python test runner.
-- Run the repository's workflow linter and pin check where present. Run the relevant [prek](prek.md) hooks. Review the pins and permission blocks against the running jobs and downstream consumers.
+- Run the repository's workflow linter and pin check where present. Run the relevant [prek](prek.md) hooks, or their CI steps in a repository that opts out. Review the pins and permission blocks against the running jobs and downstream consumers.
 - Import the module the way `script:` does, with the same Node major version, to catch syntax that cannot be stripped.
 
 ## Adoption
@@ -116,7 +116,7 @@ Apply these during whole-repository adoption.
 
 1. Inventory active workflows, composite actions, reusable calls, scripts, Dependabot entries, required checks, and the default branch. Establish a baseline with `zizmor --offline --strict-collection --collect all -- .` and with authenticated online audits when a suitable read token is available. Check that collection covered the expected inputs. Include first-party action manifests outside the default layout and pass the relevant files explicitly if needed.
 2. Apply this standard across the inventory. Keep workflow changes independently reviewable. Preserve triggers, check names, outputs, and callers. Remove a dead workflow only after proving it has no supported consumer or functioning entry point.
-3. Adopt the [prek standard](prek.md), including workflow and action schemas and the offline zizmor hook. Keep existing hook coverage intact.
+3. Adopt the [prek standard](prek.md), including workflow and action schemas and the offline zizmor hook. Keep existing hook coverage intact. If the repository [opts out of prek](prek.md#opt-out), run the schema checks as CI steps instead.
 4. Reuse or add a pinned zizmor job on `pull_request` and pushes to the actual default branch. Check out with `persist-credentials: false` and grant `contents: read` for checkout. Pin the scanner version to the hook's version when supported, set `strict-collection: true` and `collect: all`, and match the baseline's input coverage. Run online audits with the built-in token where it can read the referenced repositories. Report any references it cannot audit. [zizmor-action](https://github.com/zizmorcore/zizmor-action)
 5. Use SARIF if code scanning is enabled and the event can upload. Grant `security-events: write` only to the upload job. Use `advanced-security: false` and `annotations: true` for a failing audit check where SARIF is unavailable. Confirm behavior on fork and Dependabot PRs without giving untrusted jobs write credentials. Keep a full-tree audit in CI even when prek checks selected paths.
 6. Rerun the full audit and the workflow checks. Verify the CI modes available to the target repository. Identify the exact jobs that need later event-based verification and how to confirm each one succeeded.

@@ -19,6 +19,14 @@ skip = ["docs/prek.md", ".pre-commit-hooks.yaml", "prek.toml.example"]
 - Keep existing stages, hook IDs, and coverage when migrating. Keep new CI checks read-only and independent of secrets. Gate write-back workflows separately under the repository's event and credential policy.
 - Validate the config with `prek validate-config PATH`. Run new or changed hooks against meaningful inputs and confirm they execute. Run mutating hooks only on a disposable checkout when verifying a change that has to preserve the working tree.
 
+## Opt-out
+
+A repository opts out of prek when its agent instructions, such as `AGENTS.md`, say so, or when a maintainer declines hooks for it. Record a maintainer's opt-out in the target's agent instructions in the same change, so later runs keep it. In an opted-out repository:
+
+- Do not add a hook configuration, a hook CI job, or contributor hook setup. Keep an existing configuration unless the maintainer asks to remove it.
+- Run the adoption baseline's schema checks as pinned, read-only CI steps, such as `check-jsonschema --builtin-schema vendor.github-workflows` on workflows and `vendor.github-actions` on action manifests. The zizmor CI job covers the audit.
+- State the opt-out and its source in the change description.
+
 ## Adoption
 
 Use this baseline when the repository has no equivalent checks. Merge the hooks into the active config and reuse equivalent checks. The ordinary commit stage gets check-only hygiene. Add language-specific checks when the target has those languages and a documented policy. For POSIX shell, use the [shell standard](shell.md).
