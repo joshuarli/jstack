@@ -70,3 +70,5 @@ These cut time and flakiness together; apply them in the repository's own test c
 **The test:** the slowest required gate shrinks, every required check still runs and can fail the job, and the report shows queue, setup, execution, downstream, and wall time plus runner minutes before and after.
 
 **Report:** trigger, scenario, and jobs measured; run, attempt, and artifact identities; critical path and limiter; the change; before/after queue/runner-wait/setup/execution/downstream/wall and runner minutes; failure-path proof; which external inputs were frozen or recorded; what stayed unmeasured or unknown; and any coverage or cost decision left to the owner.
+
+**PR description:** an optimization PR's description must state before → after timings, because they are the reason for the change. Give the slowest required check and the wall time to the last required gate as `before → after` medians, with the change in seconds and percent, the attempt count per side, and the baseline and candidate run IDs. Add runner minutes when they move. This overrides any default that keeps CI results out of PR descriptions. Leave the full report in the reply.
