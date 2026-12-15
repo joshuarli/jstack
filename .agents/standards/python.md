@@ -66,7 +66,7 @@ Preserve signatures/keyword names, imports/re-exports, key presence, serializati
 
 ### Tool policy
 
-Run the repository's configured formatter on touched files, including its check-only, editor, hook, and aggregate invocations; do not install or configure a different formatter. Do not stand in for a formatter with whitespace, quote, line-length, import-sorting, or reflow lints. Keep local layout without cosmetic churn.
+Run the repository's configured formatter on touched files, including its check-only, editor, hook, and aggregate invocations; do not install or configure a different formatter. Do not stand in for the formatter with whitespace, quote, line-length, import-sorting, or reflow lints. Keep local layout without cosmetic churn.
 
 Strictness protects types and behavior; it does not mean every rule. Do not enable Ruff `ALL`, blanket pedantic/style families, blanket mandatory docstrings, complexity quotas, or annotations on every local/private return. Do not use ty `--error=all` as a substitute for choosing its useful strict settings. Retain relevant existing correctness checks. Reject needless wrappers, temporary variables, casts, comments, and changed error messages introduced solely to satisfy a noisy lint.
 

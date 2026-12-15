@@ -1,6 +1,6 @@
 ---
 name: simplify
-description: "Use for /simplify, consequential design choices, or demonstrated avoidable complexity in the current change. Choose the smallest sufficient design within scope and preserve supported behavior and performance. Skip routine edits and unrelated cleanup."
+description: "Use for /simplify: reduce a repo, subsystem, path, or change's conceptual and operational complexity while preserving supported behavior and performance. Implement bounded improvements; honor review-only requests. Skip new features, capability removal, and optimization campaigns."
 disable-model-invocation: true
 ---
 
