@@ -1,6 +1,6 @@
 +++
 name = "mise"
-summary = "Provisional: a repository's development environment is one mise.toml with exact tool pins, a committed mise.lock, a setup task, and a make setup target that installs mise; every documented command works without shell activation, so devenv and direnv go."
+summary = "Provisional: a repository's development environment is one mise.toml with exact tool pins, a committed mise.lock, a setup task that devenv sync runs, and a compatibility devenv/sync.py for older devenv releases; every documented command works without shell activation, and direnv goes."
 
 [[trigger]]
 paths = ["mise.toml", "mise.lock", ".mise.toml", "mise/config.toml", ".mise/config.toml", ".config/mise.toml", ".config/mise/config.toml", "mise-tasks/", ".mise/tasks/", ".envrc", ".tool-versions", "devenv/config.ini", ".devenv/config.ini", ".devenv/sync.py", "Brewfile"]
@@ -12,7 +12,7 @@ skip = ["docs/mise.md", "mise.local.toml", "mise.toml.example", "src/devenv.py",
 
 # mise
 
-This standard is provisional. It replaces [devenv](https://github.com/getsentry/devenv) and direnv with [mise](https://mise.jdx.dev/) in one repository at a time.
+This standard is provisional. It moves one repository at a time from [devenv](https://github.com/getsentry/devenv) setup scripts and direnv to [mise](https://mise.jdx.dev/). `devenv sync` stays the setup command people run.
 
 The goal is that the environment is built when a command runs, not by earlier shell state. Shell activation, such as `mise activate`, stays an optional convenience. Scripts, CI, IDEs, and coding agents get the same environment without it.
 
@@ -42,26 +42,13 @@ The goal is that the environment is built when a command runs, not by earlier sh
 
 ### Entry points
 
-- Define one `setup` task in `mise.toml`. It replaces `devenv sync`: it installs dependencies, such as `uv sync --frozen` or `pnpm install --frozen-lockfile`, creates local files from their templates, and installs Git hooks if the old setup did. Port the steps the old setup ran; do not add new ones. `mise run` installs missing tools first, so the task does not call `mise install`. `devenv sync` runs this task in a repository without `sync.py`, so muscle memory keeps working during the move.
-- Add a `setup` target to the root `Makefile`, and create the `Makefile` if the repository has none. `make setup` is the one documented setup command, because `make` is on a new macOS or Linux machine before mise is. When mise is not on `PATH`, the target installs it with Homebrew on macOS, or exits with the install link otherwise. Then it runs `mise run setup`. List it in the `help` target when the `Makefile` has one, and add it to `.PHONY`.
-
-  ```make
-  setup:
-  	@if ! command -v mise >/dev/null 2>&1; then \
-  		if [ "$$(uname -s)" = Darwin ] && command -v brew >/dev/null 2>&1; then \
-  			brew install mise || exit 1; \
-  		else \
-  			printf '%s\n' "error: mise not found" "install it with 'brew install mise' on macOS, or see https://mise.jdx.dev/installing-mise.html, then re-run 'make setup'" >&2; \
-  			exit 1; \
-  		fi; \
-  	fi; \
-  	mise run setup
-  ```
-
+- Define one `setup` task in `mise.toml`. It replaces the old `sync.py`: it installs dependencies, such as `uv sync --frozen` or `pnpm install --frozen-lockfile`, creates local files from their templates, and installs Git hooks if the old setup did. Port the steps the old setup ran; do not add new ones. `mise run` installs missing tools first, so the task does not call `mise install`. devenv releases after 1.40.0 find `mise.toml`, install mise when it is missing, and run `mise install` and this task on `devenv sync` and `devenv fetch`.
+- Document `devenv sync` as the setup command. Where mise is installed, `mise run setup` does the same without devenv.
+- Keep a compatibility `devenv/` directory for devenv 1.40.0 and older, which ignore `mise.toml` and run `sync.py`. Copy [`examples/mise/devenv/`](https://github.com/getsentry/devenv/tree/main/examples/mise/devenv) from getsentry/devenv unchanged: an empty `config.ini` and a standard-library `sync.py` that finds or installs mise, then runs `mise install` and `mise run setup`. Do not set `minimum_version`, and do not add other steps to that `sync.py`. When a repository linter rejects the file, exclude it from that linter instead of editing it. Newer devenv releases skip it. In getsentry/devenv itself, `devenv/` is the package, so it has no compatibility directory.
 - Keep a task's `run` to a list of single commands. Logic that needs more, such as a loop or a condition beyond `test ... || ...`, goes in a file task under `mise-tasks/` and follows the [shell standard](shell.md).
 - Every documented command runs without activation. Use `mise run <task>`, `mise exec -- <command>`, `uv run`, `pnpm run`, or a make target that calls one of them. A make target that needs a pinned tool or a `_.path` script calls it through `mise exec --`. A doc with many commands can say once, before them, that they need `mise exec --` without activation, instead of prefixing each one.
 - Do not tell people to run `mise trust`. `mise run`, `mise exec`, and `mise install` trust the project config on use. Do not set `paranoid` in the project config.
-- Do not keep devenv as a wrapper. Delete the repo config directory (`devenv/` or `.devenv/`, the one with `config.ini`), `.envrc` files, and `Brewfile` entries for tools that mise installs, and remove their exclusions from linters and test runners. In getsentry/devenv itself, `devenv/` is the package: keep it.
+- Replace the old repo config directory with the compatibility directory: delete the other files in `devenv/`, and `.devenv/config.ini` and `.devenv/sync.py`, because a devenv release reads `.devenv/` first when it has a `config.ini`. Delete `.envrc` files and `Brewfile` entries for tools that mise installs, and remove their exclusions from linters and test runners.
 
 ### CI
 
@@ -77,13 +64,14 @@ Apply this when you move a whole repository to mise with `/standardize mise`.
 1. Inventory what the current setup does: the repo config directory's `sync.py` and `config.ini`, every `.envrc`, the `Brewfile`, version files such as `.terraform-version`, and every CI step and doc that reads them. Record each tool, its version, and each environment variable and `PATH` entry.
 2. Write `mise.toml`. Keep current versions of tools that CI or production depends on, such as Terraform. Pin unpinned tools, such as Brewfile entries, to the newest release that is at least seven days old. Move each `sync.py` step to the `setup` task or delete it with a reason. Move `.envrc` variables to `[env]`, except secrets.
 3. Run `mise lock --platform linux-x64,macos-arm64,macos-x64` and `mise lock --check`. Run `mise install --locked` and call each tool through `mise exec --` to check its version.
-4. Add the `make setup` target. Delete the repo config directory, the `.envrc` files, the `Brewfile`, and the replaced version files. Update CI under the [GitHub Actions standard](github-actions.md). Update the agent instructions, README, and docs that name `devenv sync`, `direnv allow`, or a deleted file. Gitignore the local files.
-5. Run the repository's tests and hooks through the new entry points, such as `mise exec -- uv run prek run --all-files`. Run `make setup` where its steps can run, and name any step that needs an interactive login or other access.
-6. In the change description, give the migration for existing checkouts: run `make setup`, run `direnv revoke` in each directory that had an `.envrc`, and prefix commands that used the old shell environment with `mise exec --`. Name anything mise does not install, such as a desktop app.
+4. Replace the repo config directory with the compatibility directory. Delete the `.envrc` files, the `Brewfile`, and the replaced version files. Update CI under the [GitHub Actions standard](github-actions.md). Update the agent instructions, README, and docs that name `direnv allow`, `make setup`, or a deleted file, and name `devenv sync` as the setup command. Gitignore the local files.
+5. Run the repository's tests and hooks through the new entry points, such as `mise exec -- uv run prek run --all-files`. Run `devenv sync` and `mise run setup` where their steps can run, and name any step that needs an interactive login or other access.
+6. In the change description, give the migration for existing checkouts: run `devenv sync`, run `direnv revoke` in each directory that had an `.envrc`, and prefix commands that used the old shell environment with `mise exec --`. Name anything mise does not install, such as a desktop app.
 
 ## Verify
 
 - `mise lock --check` passes, and `mise install --locked` succeeds from an empty data directory where the network allows it.
 - Each documented command works in a shell without `mise activate` and without direnv.
-- `make setup` with mise off `PATH` exits with the install message on Linux, and installs mise with Homebrew on macOS where Homebrew is present.
-- No tracked file names `devenv sync`, `direnv allow`, or a deleted version file.
+- `devenv sync` runs the setup task, both from a devenv release after 1.40.0 and from devenv 1.40.0, which runs the compatibility `sync.py`.
+- `devenv/sync.py` and `devenv/config.ini` match `examples/mise/devenv/` in getsentry/devenv.
+- No tracked file names `direnv allow`, `make setup`, or a deleted version file.
