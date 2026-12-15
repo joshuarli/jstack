@@ -4,11 +4,11 @@ The jstack Workspace contains the jstack, Junior, and production app checkouts. 
 
 | Surface | What jstack uses |
 | --- | --- |
-| Hosted sandbox | Junior selects Vercel `node24`. The stock image on 2026-12-01 ran Amazon Linux 2023 on `x86_64`, Node 24.22.3, Git 2.56.1, and Python 3.9.25 at `/usr/bin/python3`. |
-| jstack Python | Use `python3.14`, declared by the production app's Headshot plugin. The stock sandbox's package installed CPython 3.14.10. The selector needs `tomllib`. Headshot uses a separate virtual environment. |
+| Hosted sandbox | Junior selects the Vercel `node:24` container image (Ubuntu 26.04). The image ships no Python; plugins declare the system packages they need. |
+| jstack Python | Use `python3.14`, declared as a system package by the production app's Headshot and Python Tools plugins. The selector needs `tomllib`. Headshot uses a separate virtual environment. |
 | Python tools | The Python Tools plugin supplies `uv`, `uvx`, `ruff`, and `ty`. Use `uv` to install packages for the sandbox's Python 3.14, which ships without `pip`. |
 | GitHub Actions | The GitHub Actions Tools plugin supplies `gh actions-lock`, `zizmor`, and `prek`. |
-| Local Docker provider | Junior builds an Amazon Linux 2023 image with Node 24 and fewer tools than the hosted app snapshot. Confirm or provision Python 3.14 before qualifying jstack. |
+| Local Docker provider | Junior builds an Ubuntu 26.04 image with the official Node 24.24.0 build and fewer tools than the hosted app snapshot. Confirm or provision Python 3.14 before qualifying jstack. |
 
 [Junior runtime selection](https://github.com/getsentry/junior/blob/main/packages/junior/src/chat/sandbox/snapshot/runtime.ts) · [Local runtime image](https://github.com/getsentry/junior/blob/main/packages/junior/src/chat/sandbox/docker/runtime-image.ts) · [App plugin manifests](https://github.com/getsentry/junior-prod/tree/main/app/plugins)
 
