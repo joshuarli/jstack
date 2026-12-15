@@ -5,6 +5,7 @@ adapt error-model
 keep  executable-contracts
 adapt github-actions
 adapt lifecycle-concurrency
+local mise
 adapt os-boundaries
 adapt portability
 local prek
