@@ -2,14 +2,16 @@
 adapt cli-interrupt
 adapt durable-state
 adapt error-model
+keep  executable-contracts
 adapt github-actions
 adapt lifecycle-concurrency
 adapt os-boundaries
 adapt portability
 local prek
-keep  python
+adapt python
 local python-testing
 local python-typing
 adapt security
 keep  shell
+adapt typed-values
 adapt typescript

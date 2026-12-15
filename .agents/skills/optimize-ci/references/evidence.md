@@ -31,7 +31,12 @@ them:
 Any API error fails the fetch and writes nothing. `collect --receipts`
 validates every response against the same schemas `fetch` used, so an
 edited bundle is refused with the field it broke. It does not accept the
-dump flags. `--trigger` defaults to the run's start time. A required
+dump flags. With receipts, use GitHub's configured required checks. If
+GitHub returns no required checks for the branch, pass `--required gates.json`
+with the campaign's explicit context and App pairs, and pin the same gate
+policy across the comparison. Use `--expected-work` separately to verify
+that each job named in the workload contract ran. `--trigger` defaults to
+the run's start time. A required
 check whose App never reported on the head stays unobserved under the
 label `app-id:N`. A run whose branch requires no checks is refused,
 because a run with no gates cannot be complete.

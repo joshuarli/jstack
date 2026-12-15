@@ -24,6 +24,8 @@ git -C /path/to/stuff show REV:repomod/ghapi.py > scripts/ghapi.py
 shasum -a 256 scripts/ghapi.py
 ```
 
+Keep the Python `standards` CLI; do not adopt the XSH replacement on a resync. Upstream replaced `tools/standards/standards.py` with `standards.xsh` and removed the Python fallback, but the Junior sandbox provisions Python 3.14 and no XSH runtime (see [Junior Workspace runtime](junior-runtime.md)), and shipped CLIs run in target repositories. `scripts/standards` therefore stays a local executable (`-` in [clis.list](../scripts/clis.list)): a resync copies no upstream source over it, its Python tests keep covering it, and new standards keep Python-compatible triggers. Port upstream selector changes by hand, as with `mdtool`. Revisit only when every runtime that runs jstack CLIs provides the pinned XSH runtime.
+
 A shipped CLI must use the standard library, serve the target repositories, and either be read-only or write only its own record. Add its upstream path to the CLI allowlist, or use `-` for a local executable. Use GitHub issues for planned work. Keep RFCs in target repositories that already use them. Otherwise put the options and decision in the issue.
 
 Junior accepts either hiding marker. jstack requires both and keeps the manual-only index in [AGENTS.md](../AGENTS.md) so a person can discover those skills. The [contract checker](../scripts/check) validates the index, allowlists, and instruction budget. The tighter jstack budget leaves room under [Junior's 32 KiB limit](https://github.com/getsentry/junior/blob/main/packages/junior/src/chat/repository-instructions.ts). Run `python3.14 scripts/check` for the current counts.

@@ -14,7 +14,7 @@ import tomllib
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
-from typing import Any, Iterable, Sequence
+from typing import Iterable, Sequence, cast, override
 
 DEFAULT_DIR = Path(__file__).resolve().parents[1] / ".agents/standards"
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -208,13 +208,13 @@ def split_frontmatter(path: Path) -> tuple[str, str]:
     return "\n".join(lines[1:end]), "\n".join(lines[end + 1:])
 
 
-def string_list(path: Path, where: str, value: Any) -> list[str]:
+def string_list(path: Path, where: str, value: object) -> list[str]:
     if not isinstance(value, list) or not value or not all(isinstance(item, str) and item for item in value):
         raise Failure(f"{path}: {where} must be a non-empty list of non-empty strings")
     return [str(item) for item in value]
 
 
-def regexes(path: Path, where: str, value: Any) -> tuple[re.Pattern[str], ...]:
+def regexes(path: Path, where: str, value: object) -> tuple[re.Pattern[str], ...]:
     compiled = []
     for pattern in string_list(path, where, value):
         try:
@@ -224,10 +224,11 @@ def regexes(path: Path, where: str, value: Any) -> tuple[re.Pattern[str], ...]:
     return tuple(compiled)
 
 
-def load_trigger(path: Path, index: int, table: Any) -> Trigger:
+def load_trigger(path: Path, index: int, table: object) -> Trigger:
     where = f"trigger {index}"
     if not isinstance(table, dict):
         raise Failure(f"{path}: {where} must be a table")
+    table = cast("dict[str, object]", table)
     unknown = {str(key) for key in table} - set(TRIGGER_KEYS)
     if unknown:
         raise Failure(f"{path}: {where} has unknown keys {sorted(unknown)}; allowed: {', '.join(TRIGGER_KEYS)}")
@@ -261,12 +262,15 @@ def combine(patterns: Sequence[re.Pattern[str]]) -> re.Pattern[str] | None:
         return None
 
 
-def example_change(path: Path, item: Any) -> Changed:
+def example_change(path: Path, item: object) -> Changed:
     if isinstance(item, str) and item:
         return Changed(item, "", ())
-    if (isinstance(item, dict) and set(item) <= {"path", "text"} and isinstance(item.get("path"), str) and item["path"]
-            and isinstance(item.get("text", ""), str)):
-        return whole(item["path"], item.get("text", ""))
+    if isinstance(item, dict):
+        mapping = cast("dict[str, object]", item)
+        path_value = mapping.get("path")
+        text_value = mapping.get("text", "")
+        if set(mapping) <= {"path", "text"} and isinstance(path_value, str) and path_value and isinstance(text_value, str):
+            return whole(path_value, text_value)
     raise Failure(f"{path}: an example must be a path string or a {{path, text}} table, got {item!r}")
 
 
@@ -349,7 +353,7 @@ def verify_examples(standard: Standard) -> list[str]:
 
 
 def git(root: Path, *args: str) -> str:
-    result = subprocess.run(("git", *args), cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    result = subprocess.run(("git", *args), cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
     if result.returncode:
         raise Failure(f"git {' '.join(args)}: {result.stderr.strip() or f'exit {result.returncode}'}")
     return result.stdout
@@ -370,11 +374,11 @@ def read_text(path: Path) -> str | None:
 
 
 def first_line(text: str | None) -> str:
-    return text.split("\n", 1)[0] if text else ""
+    return text.split("\n", 1)[0] if text is not None else ""
 
 
 def whole(path: str, text: str | None) -> Changed:
-    return Changed(path, first_line(text), tuple(text.split("\n")) if text else ())
+    return Changed(path, first_line(text), tuple(text.split("\n")) if text not in (None, "") else ())
 
 
 def changed_names(status: str) -> tuple[list[str], list[int]]:
@@ -520,6 +524,7 @@ EXAMPLES = {
 class TopParser(argparse.ArgumentParser):
     commands: dict[str, argparse.ArgumentParser]
 
+    @override
     def format_help(self, formatter: argparse.HelpFormatter | None = None) -> str:
         lines = [self.format_usage().rstrip(), "", self.description or "", "", "Options:"]
         lines.extend(describe_actions(self))

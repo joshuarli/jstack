@@ -16,6 +16,6 @@ jobs:
       - run: python3 --version
       - run: python3 scripts/check
       - run: python3 -m unittest discover -s scripts
-      - run: uvx ty@1.0.0 check scripts/ scripts/check scripts/ci-campaign scripts/skill-paths
-      - run: uvx ruff@0.17.6 check scripts/ scripts/check scripts/ci-campaign scripts/skill-paths
+      - run: uvx ty@1.0.0 check scripts/ scripts/check scripts/ci-campaign scripts/skill-paths scripts/standards
+      - run: uvx ruff@0.17.6 check scripts/ scripts/check scripts/ci-campaign scripts/skill-paths scripts/standards
       - run: python3 scripts/mdtool selftest

@@ -26,7 +26,6 @@ A request with `$owner <team>` targets the team's repositories instead of one re
 - `audit-implicit-state-machine`: types that admit forbidden states.
 - `audit-jstack`: audit jstack instructions and Junior sessions.
 - `audit-metrics`: user-perceived quality needs a metric and a gate.
-- `be-ambitious`: deepen a task without widening it.
 - `bench-pyramid`: audit and restructure benchmarks.
 - `brainstorm`: evidence-grounded next work.
 - `campaign-plan`: plan a campaign in the target repository's roadmap.
@@ -38,13 +37,13 @@ A request with `$owner <team>` targets the team's repositories instead of one re
 
 ## More manual skills
 
+- `git-history-trim`: prepare a backed-up history rewrite.
 - `green`: bring CI to green.
 - `hurry-up`: finish, cut optional checks.
-- `in-your-own-words`: restate the goal first.
 - `jank-audit`: find user-facing rough edges.
 - `make-code-search-a-reliable-navigation-boundary`: make code findable.
+- `p`: refine a rough prompt, return the prompt only.
 - `refactor-web-ui`: redesign through browser screenshots.
-- `self-contained-prompt`: a prompt with no missing context.
 - `simplify`: fewer concepts, same behavior.
 - `standardize`: adopt named coding standards across a repository or selected paths.
 - `status`: outcomes, gaps, roadmap, next steps.

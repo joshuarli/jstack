@@ -12,7 +12,7 @@ Scope is the caller's files or diff; otherwise the current change. Read each com
 
 ## What survives
 
-Permanent keeps follow the comment rule in the global `AGENTS.md`. Verify them against live code. Preserve an existing warning about an unresolved constraint until its replacement is proven; uncertainty is not evidence that deleting it is safe. Report that temporary keep and what would permit removal.
+Permanent keeps follow the comment rule in the active working contract. Verify them against live code. Preserve an existing warning about an unresolved constraint until its replacement is proven; uncertainty is not evidence that deleting it is safe. Report that temporary keep and what would permit removal.
 
 ## Each comment
 
@@ -27,7 +27,7 @@ Check for an unresolved constraint before applying any deletion category below.
 
 ## Limits
 
-Respect the caller's edit boundary. `review` and other read-only requests change nothing, including comments and tickets. When comment edits are allowed but behavior changes are not (`ultrareview`, or a docs-only pass), remove narration and proven stale claims; preserve unresolved constraint warnings. Report each remaining finding with its symbol, constraint, proposed fix, comment evidence, `comment-cleanup` as `Fix with`, and a priority from its impact. File tickets only when the caller permits them. If enforcement is out of scope or unavailable, leave the warning and report that gap. Do not widen scope to fix other instances.
+Respect the caller's edit boundary. `review` and other read-only requests change nothing, including comments and tickets. When comment edits are allowed but enforcement changes are not (such as `ultrareview` or a docs-only refresh), remove narration and proven stale claims; preserve unresolved constraint warnings. Report each remaining finding with its symbol, constraint, proposed fix, comment evidence, `comment-cleanup` as `Fix with`, and a priority from its impact. File tickets only when the caller permits them. If enforcement is out of scope or unavailable, leave the warning and report that gap. Do not widen scope to fix other instances.
 
 ## Verify
 

@@ -34,7 +34,7 @@ Each experiment records at least:
 
 Use `scripts/ci-campaign` for the record. It is a bookkeeping, collection,
 and report helper: it reads provider data and writes only its own record.
-It never schedules agents and never publishes branches or PRs.
+It never schedules agents and never publishes branches or PRs. The instruction contract in effect governs delegation and publication.
 
 ## Concurrency
 

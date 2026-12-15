@@ -1,12 +1,14 @@
 ---
 name: simplify
-description: "Use for /simplify: reduce a repo, subsystem, path, or change's conceptual and operational complexity while preserving supported behavior and performance. Implement bounded improvements; honor review-only requests. Skip new features, capability removal, and optimization campaigns."
+description: "Use for /simplify, consequential design choices, or demonstrated avoidable complexity in the current change. Choose the smallest sufficient design within scope and preserve supported behavior and performance. Skip routine edits and unrelated cleanup."
 disable-model-invocation: true
 ---
 
 # Simplify
 
 Reduce what a maintainer must understand, remember, or coordinate to change the system correctly. Preserve its supported behavior and required performance envelope. A smaller design may need a new type, boundary function, or focused test; each addition must remove a demonstrated burden elsewhere. A justified no-op is a successful outcome.
+
+Unless simplification is the requested outcome, use only the relevant parts of the workflow below inside the current task, before settling its design or reporting its result. Do not add a separate refactor, audit, delegation, report, or verification pass. Simplify new features without expanding scope or dropping requested behavior; design-only and review-only work stays read-only. Reuse the task's existing checks and reporting. The full workflow and report below are for a requested simplification, not automatic invocation.
 
 ## Bound and understand
 
@@ -22,8 +24,7 @@ Reduce what a maintainer must understand, remember, or coordinate to change the 
   | Mechanism | Skill |
   | --- | --- |
   | Unused paths and their consumers | [dead-code-archaeology](../dead-code-archaeology/SKILL.md) |
-  | Repeated logic that must evolve together | [deduplicate](../deduplicate/SKILL.md) |
-  | Repeated facts, defaults, or closed sets | [single-source-of-truth](../single-source-of-truth/SKILL.md) |
+  | Repeated facts, defaults, closed sets, or logic that must evolve together | [single-source-of-truth](../single-source-of-truth/SKILL.md) |
   | Representations admitting forbidden states | [make-invalid-states-unrepresentable](../make-invalid-states-unrepresentable/SKILL.md) |
   | Consequential uncertainty between whole designs | [architect](../architect/SKILL.md) |
   | Redundant or implementation-coupled tests | [test-audit](../test-audit/SKILL.md) |

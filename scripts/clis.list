@@ -3,6 +3,6 @@ check           -
 ci-campaign     -
 mdtool          tools/mdtool/src/mdtool.py
 skill-paths     -
-standards       tools/standards/standards.py
+standards       -
 sync-from-usr   -
 verify          -
