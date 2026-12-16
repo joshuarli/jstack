@@ -14,7 +14,7 @@ Keep credentials, private source and config, internal data, and real transcripts
 - Keep each jstack change inside the jstack Workspace. A change to `getsentry/junior` or `getsentry/junior-prod` for jstack must check the active Workspace and leave other Conversations unchanged and compatible, unless it is an obvious improvement for them too.
 - Follow the [change checks and publishing workflow](docs/maintenance.md). In jstack, run `scripts/verify` from the checkout after staging. Keep CI workflow edits scoped to CI work.
 - Follow the [performance and dependency checks](docs/performance.md) before adopting a dependency or reporting performance.
-- Use POSIX `sh`, `rg`, and `gh`. For parsing or shell logic, use Python's standard library and the project's existing YAML parser. Use Python 3.14 for jstack checks. See [Workspace tools and hooks](docs/junior-runtime.md).
+- Use POSIX `sh`, `rg`, and `gh`. In Junior, use `gh` to read, and write to GitHub through Junior's GitHub tools. For parsing or shell logic, use Python's standard library and the project's existing YAML parser. Use Python 3.14 for jstack checks. See [Workspace tools and hooks](docs/junior-runtime.md).
 - Keep scratch under ignored `.work/` and durable results in tracked files. Preserve work with an unknown owner or consumer.
 - Follow [derivation from usr](docs/derivation.md) to sync or change the shipped skills, standards, and CLIs.
 
