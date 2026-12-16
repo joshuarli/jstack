@@ -174,6 +174,13 @@ class ResolveTests(unittest.TestCase):
         names = {item["name"] for item in json.loads(result.stdout)}
         self.assertEqual({"github-actions"}, names)
 
+    def test_nodejs_names_resolve_to_node_not_typescript(self) -> None:
+        for variant in (["nodejs"], ["Node.js"], ["nodejs/typescript"], ["node", "typescript"]):
+            with self.subTest(variant=variant):
+                result = self.resolve(*variant)
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertTrue(result.stdout.startswith("node\t"), result.stdout)
+
     def test_unknown_name_fails_with_available_names(self) -> None:
         result = self.resolve("no-such-standard-xyz")
         self.assertEqual(2, result.returncode)

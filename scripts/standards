@@ -23,6 +23,13 @@ TOP_KEYS = {"name", "summary", "trigger", "examples"}
 TRIGGER_KEYS = ("paths", "shebang", "content")
 EXAMPLE_KEYS = {"match", "skip"}
 REQUIRED_SECTION = "## Code"
+ALIASES = {
+    "ci": "github-actions",
+    "nodejs": "node",
+    "node-js": "node",
+    "node-typescript": "node",
+    "nodejs-typescript": "node",
+}
 MAX_TEXT = 1 << 20
 
 
@@ -324,9 +331,10 @@ def resolve_name(standards: Sequence[Standard], query: str) -> Standard:
     for standard in standards:
         if standard.name == norm:
             return standard
-    if norm == "ci":
+    alias = ALIASES.get(norm)
+    if alias is not None:
         for standard in standards:
-            if standard.name == "github-actions":
+            if standard.name == alias:
                 return standard
     tokens = set(norm.split("-"))
     subset = [s for s in standards if tokens and tokens <= set(s.name.split("-"))]

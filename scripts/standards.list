@@ -7,6 +7,7 @@ keep  executable-contracts
 adapt github-actions
 adapt lifecycle-concurrency
 local mise
+local node
 adapt os-boundaries
 adapt portability
 local prek
