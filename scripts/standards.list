@@ -1,5 +1,6 @@
 # mode standard
 adapt cli-interrupt
+local distroless
 adapt durable-state
 adapt error-model
 keep  executable-contracts
