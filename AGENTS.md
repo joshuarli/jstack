@@ -11,6 +11,7 @@ Keep credentials, private source and config, internal data, and real transcripts
 - Keep comments only for external constraints, public API contracts, legal headers, required lint suppressions, or links that explain constraints code cannot express.
 - Name any workaround and its removal condition. Surface changes to APIs, types, schemas, permissions, invariants, and transaction boundaries.
 - Write a failing behavior test first when the behavior is clear. Keep the regression test for a bug. Add tests for behavior or invariants a caller depends on. Run the narrowest decisive check. Reuse evidence while the code and environment match. Preserve correct tests.
+- Keep each jstack change inside the jstack Workspace. A change to `getsentry/junior` or `getsentry/junior-prod` for jstack must check the active Workspace and leave other Conversations unchanged and compatible, unless it is an obvious improvement for them too.
 - Follow the [change checks and publishing workflow](docs/maintenance.md). In jstack, run `scripts/verify` from the checkout after staging. Keep CI workflow edits scoped to CI work.
 - Follow the [performance and dependency checks](docs/performance.md) before adopting a dependency or reporting performance.
 - Use POSIX `sh`, `rg`, and `gh`. For parsing or shell logic, use Python's standard library and the project's existing YAML parser. Use Python 3.14 for jstack checks. See [Workspace tools and hooks](docs/junior-runtime.md).
