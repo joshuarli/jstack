@@ -48,7 +48,7 @@ Preserve signatures/keyword names, imports/re-exports, key presence, serializati
 - Choose a [dataclass](https://docs.python.org/3.13/library/dataclasses.html) for a real record whose boilerplate it can remove. Inspect generated equality/hash, representation, field order, constructor arguments, pattern matching, and pickle behavior. `frozen`, `slots`, and keyword-only fields change contracts; they are not universal defaults. Use `default_factory` for per-instance mutable values and never add `unsafe_hash` just to satisfy typing.
 - Use comprehensions for simple transformations, and ordinary loops for substantial branching, side effects, or resource handling. Preserve order, multiplicity, laziness, consumption, evaluation timing, and exception timing when changing loops, generators, sets, or dictionaries. Do not replace a readable loop just because a simplification lint prefers an expression.
 - Distinguish `None` from valid falsey values. Add `zip(strict=True)` only when equal lengths are an actual invariant; truncation may be deliberate. Preserve numeric precision and rounding, bytes/text distinctions, timezone assumptions, encodings, and newline behavior. `pathlib` is useful, but a mechanical path rewrite can change bytes-path, symlink, or error behavior.
-- Keep explicit imports and package boundaries. Preserve public re-exports, import-time side effects, and `__all__`. Sort imports only through the repository's configured formatter; do not move runtime dependencies behind `TYPE_CHECKING` solely to appease lint. Avoid global patching, hidden caches, and import-time I/O without a concrete existing responsibility.
+- Keep explicit imports and package boundaries. Preserve public re-exports, import-time side effects, and `__all__`. Sort imports only through the repository's configured import sorter; do not move runtime dependencies behind `TYPE_CHECKING` solely to appease lint. Avoid global patching, hidden caches, and import-time I/O without a concrete existing responsibility.
 
 ### Failures and resource ownership
 
@@ -66,7 +66,7 @@ Preserve signatures/keyword names, imports/re-exports, key presence, serializati
 
 ### Tool policy
 
-Run the repository's configured formatter on touched files, including its check-only, editor, hook, and aggregate invocations; do not install or configure a different formatter. Do not stand in for the formatter with whitespace, quote, line-length, import-sorting, or reflow lints. Keep local layout without cosmetic churn.
+The formatter is `ruff format`, and the import sorter is Ruff's `I001` rule. Ruff's formatter does not sort imports, so format with `ruff check --select I001 --fix` and then `ruff format`. Check with `ruff check` and `ruff format --check`. Run the repository's configured formatter and import sorter on touched files, including their check-only, editor, hook, and aggregate invocations. A repository that uses black, isort, or another formatter keeps it until a tooling migration is in scope; then migrate it to Ruff as described in [Run and migrate](#run-and-migrate). Do not stand in for the formatter with whitespace, quote, line-length, or reflow lints. Keep local layout without cosmetic churn.
 
 Strictness protects types and behavior; it does not mean every rule. Do not enable Ruff `ALL`, blanket pedantic/style families, blanket mandatory docstrings, complexity quotas, or annotations on every local/private return. Do not use ty `--error=all` as a substitute for choosing its useful strict settings. Retain relevant existing correctness checks. Reject needless wrappers, temporary variables, casts, comments, and changed error messages introduced solely to satisfy a noisy lint.
 
@@ -156,7 +156,7 @@ unsafe-fixes = false
 
 [tool.ruff.lint]
 select = [
-    "F", "B", "BLE001", "PLE", "YTT",
+    "F", "B", "BLE001", "PLE", "YTT", "I001",
     "E722", "E902", "W605",
     "ANN001", "ANN002", "ANN003", "ANN201",
     "ASYNC100", "ASYNC105", "ASYNC2",
@@ -202,7 +202,7 @@ Validate supported rule codes with the installed binary; this profile should par
 | Specific security mistakes | The selected `S` rules flag missing Requests timeouts, unsafe temporary names/YAML, and disabled TLS/SSH verification. Investigate intent and deployment; do not invent timeout values or rewrite safe serialization blindly. |
 | Suppression hygiene | Flag stale, invalid, and unmatched directives. Do not enable every rule just to make a historical suppression seem necessary. |
 
-Do not enable whole style/mixed families such as `E`, `W`, `S`, `PL`, `RUF`, `UP`, `ANN`, `D`, `I`, `Q`, `COM`, `C4`, `SIM`, or `PTH` without selecting their applicable rules. Keep formatter-equivalent rules off. Do not add quote/line-length/import-order rules, docstring requirements, naming/complexity quotas, forced `pathlib`/f-string conversions, or local-annotation mandates.
+Do not enable whole style/mixed families such as `E`, `W`, `S`, `PL`, `RUF`, `UP`, `ANN`, `D`, `I`, `Q`, `COM`, `C4`, `SIM`, or `PTH` without selecting their applicable rules. Keep formatter-equivalent rules off. `I001` is the import sorter, not a style lint. Do not add quote/line-length rules or other import-order rules, docstring requirements, naming/complexity quotas, forced `pathlib`/f-string conversions, or local-annotation mandates.
 
 The exclusions deliberately avoid mandatory `strict=` on every `zip`/`map`/`batched`, exception-cause boilerplate on every raise, unused-loop-variable renaming, forced warning `stacklevel`, and redundant structural policing already better handled by types. Preserve equal-length invariants, error causality, and meaningful warnings through design review where they matter. Do not replace `assert`, `print`, or ordinary randomness indiscriminately.
 
@@ -214,7 +214,11 @@ Add narrowly selected domain-specific checks only when they catch a concrete mis
 1. Inspect actual commands, environment, pins, configs, and existing diagnostics. Resolve/pin the latest tools when migration is in scope. Run the repository's configured formatter, format check, and import sorter on touched files; use permitted constituent commands for the remaining checks.
 2. Merge profiles only when tooling migration is in scope. Run pinned `ty check` and `ruff check` for the relevant first-party paths through the established runner. For an existing uv project, `uv run ty check` and `uv run ruff check` are appropriate; other runners remain valid. For a narrow task lacking the tools or compatible floor, use applicable existing checks and report the blocked gate; do not add pins or raise the runtime floor. Inspect scripts for hidden formatting or automatic fixes first.
 3. Treat diagnostics as code/design work. Check public re-exports before removing imports; preserve runtime annotation imports, timezone/wire contracts, and resource/cancellation behavior. [Fix safety](https://docs.astral.sh/ruff/linter/#fix-safety) is a tool classification, not proof that a change is compatible. Apply only selected, understood lint fixes; no blanket unsafe fixes or `--add-noqa`.
-4. Retire replaced mypy/Pyright/Flake8/plugin plumbing only after required coverage is established. Remove obsolete formatter dependencies/configuration when tooling cleanup is in scope, without running the removed formatters. Do not replace configuration by excluding the code that fails. Keep CI edits within an explicit CI request.
+4. Retire replaced mypy/Pyright/Flake8/plugin plumbing only after required coverage is established. Do not replace configuration by excluding the code that fails. Keep CI edits within an explicit CI request. Migrate black, isort, or another formatter to Ruff, and keep the reformat as small as possible:
+   - Carry each existing setting over to its Ruff equivalent. black `line-length` becomes `[tool.ruff] line-length`. black `skip-string-normalization` becomes `[tool.ruff.format] quote-style = "preserve"`. black `skip-magic-trailing-comma` becomes `[tool.ruff.format] skip-magic-trailing-comma = true` together with `[tool.ruff.lint.isort] split-on-trailing-comma = false`. isort `profile = "black"` is Ruff's default. Other isort settings, such as `known_first_party`, `force_sort_within_sections`, `combine_as_imports`, and `force_single_line`, become the same kebab-case keys under `[tool.ruff.lint.isort]`.
+   - List each setting that has no Ruff equivalent, such as an isort line length that differs from black's.
+   - Run the import sorter and formatter once over all first-party code, in a commit that holds no other change. Add its SHA to `.git-blame-ignore-revs`. Report the files and lines it changed and the main causes.
+   - Remove the old formatter's dependencies, configuration, hooks, task targets, and documentation, and put the Ruff commands in each place they ran.
 5. Verify the changed contracts with narrow existing tests and minimum-version execution where needed. Reuse results while their inputs remain valid. Report actual versions, checks, justified exceptions, missing coverage, and unavailable checks; a static check is not a runtime test.
 
 ### Inspect
