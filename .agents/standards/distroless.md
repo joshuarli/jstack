@@ -44,7 +44,7 @@ The rules cover Python and Node.js services. Rust and Go binaries follow the sam
 
 - Build with BuildKit through `docker buildx`. Do not use the classic `docker build` of Docker before 23.0, such as `gcr.io/cloud-builders/docker:latest` (Docker 20.10.24), which cannot unpack the zstd layers of DHI images.
 - In Cloud Build, run buildx from `gcr.io/cloud-builders/docker:29`: one step `buildx create --driver docker-container --driver-opt image=ghcr.io/getsentry/image-mirror-moby-buildkit:<version> --use --bootstrap`, then one step `buildx build --push`. Use the BuildKit version that getsentry/action-build-and-push-images pins. Drop a separate `docker push` step.
-- Keep the zstd base layers when every consumer of the image supports zstd, such as Docker 23.0 or later, containerd 1.5 or later, and Cloud Run. Force gzip with `--output type=image,push=true,compression=gzip,force-compression=true` only for a consumer on an older daemon, such as self-hosted installs at its `MIN_DOCKER_VERSION`, and name that consumer in a comment.
+- Keep the zstd base layers when every consumer of the image supports zstd, such as Docker 23.0 or later, containerd 1.5 or later, and Cloud Run. Force gzip with `--output type=image,push=true,compression=gzip,force-compression=true` only for a consumer on Docker before 23.0, and name that consumer in a comment. Self-hosted requires Docker 23.0 since 26.12.1, so it needs no gzip.
 
 ## Adoption
 
