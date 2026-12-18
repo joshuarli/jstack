@@ -15,7 +15,8 @@ skip = ["docs/prek.md", ".pre-commit-hooks.yaml", "prek.toml.example"]
 ## Code
 
 - Keep one active [configuration](https://prek.j178.dev/configuration/) per project. Extend the existing `prek.toml` or `.pre-commit-config.yaml` file in place. Use `.pre-commit-config.yaml` for new projects that share configuration with pre-commit. Preserve separate workspace configs where each serves a distinct project.
-- Pin remote hook repositories to exact releases or immutable commits. Prefer installed tools for local hooks when the repository already provisions them. Keep language hooks aligned with the repository's toolchain. Set stages, file filters, and exclusions to the checks they own.
+- Pin remote hook repositories to exact releases or immutable commits. Keep language hooks aligned with the repository's toolchain. Set stages, file filters, and exclusions to the checks they own.
+- Run each local hook's tool from the project's lock, with the command CI runs, such as `entry: uv run --locked ruff check --fix`. Never resolve a hook's tool through PATH, such as `entry: ruff` with `language: system`, or call it as `.venv/bin/TOOL`. A tool that the project's lockfile pins runs from that lock, not from a remote hook repository with a second pin. Run whole-project checks, such as type checkers, with `pass_filenames: false`.
 - Keep existing stages, hook IDs, and coverage when migrating. Keep new CI checks read-only and independent of secrets. Gate write-back workflows separately under the repository's event and credential policy.
 - Validate the config with `prek validate-config PATH`. Run new or changed hooks against meaningful inputs and confirm they execute. Run mutating hooks only on a disposable checkout when verifying a change that has to preserve the working tree.
 
